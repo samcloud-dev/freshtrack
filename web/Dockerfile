@@ -10,10 +10,12 @@ WORKDIR /app
 # Temporary: security fixes not yet in the base image. Same as api/Dockerfile; remove from both together.
 #   apt:  CVE-2026-109518, fixed in 3.0.4 (DSA-6607-1)
 #   zlib: CVE-2026-76844, CVE-2026-85091, fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1)
+#   zstd: CVE-2026-124851, fixed in 1.5.7+dfsg-1+deb13u1 (DSA-6657-1)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade \
       apt=3.0.4 libapt-pkg7.0=3.0.4 \
       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+      libzstd1=1.5.7+dfsg-1+deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Packages first: Docker reuses this layer when only the code changes.
