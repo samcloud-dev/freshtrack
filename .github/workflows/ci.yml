@@ -67,6 +67,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' \
             --output kubeconform-linux-amd64.tar.gz \
             https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
           echo '9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform-linux-amd64.tar.gz' | sha256sum --check
