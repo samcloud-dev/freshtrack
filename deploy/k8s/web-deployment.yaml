@@ -1,0 +1,55 @@
+# FreshTrack web: one Pod running the scanned image from Docker Hub.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: freshtrack
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/part-of: freshtrack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+      app.kubernetes.io/part-of: freshtrack
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/part-of: freshtrack
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: web
+          # Tag = git commit, digest = the exact bytes CI scanned and shipped.
+          image: samayohub/freshtrack-web:91c7a0bfa0978cc232dce4170eaaeaf2653f82c8@sha256:0f9bf7fc1e6f2283eab1a46794e4477bee29d7a8b562b11a091f75ba35ebf34d
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: API_URL
+              value: http://api.freshtrack:80
+            - name:  SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name:  freshtrack-web
+                  key:  session-signing-key
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8000
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 250m
+              memory: 192Mi
+              ephemeral-storage: 256Mi

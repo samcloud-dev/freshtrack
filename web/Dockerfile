@@ -10,10 +10,16 @@ WORKDIR /app
 # Temporary: security fixes not yet in the base image. Same as api/Dockerfile; remove from both together.
 #   apt:  CVE-2026-109518, fixed in 3.0.4 (DSA-6607-1)
 #   zlib: CVE-2026-76844, CVE-2026-85091, fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1)
+#   zstd: CVE-2026-124851, fixed in 1.5.7+dfsg-1+deb13u1 (DSA-6657-1)
+#   openssl: CVE-2026-107494, CVE-2026-124709, fixed in 3.5.10-1~deb13u1 (DSA-6682-1)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends --only-upgrade \
       apt=3.0.4 libapt-pkg7.0=3.0.4 \
       zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
+      libzstd1=1.5.7+dfsg-1+deb13u1 \
+      openssl=3.5.10-1~deb13u1 \
+      libssl3t64=3.5.10-1~deb13u1 \
+      openssl-provider-legacy=3.5.10-1~deb13u1 \
  && rm -rf /var/lib/apt/lists/*
 
 # Packages first: Docker reuses this layer when only the code changes.
@@ -21,7 +27,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --only-binary :all: --require-hashes -r requirements.txt
 
 # Only the application: code, page templates and styles (tests and dev tools stay out).
-COPY app.py api_client.py dates.py ./
+COPY app.py api_client.py dates.py icons.py ./
 COPY templates/ templates/
 COPY static/ static/
 

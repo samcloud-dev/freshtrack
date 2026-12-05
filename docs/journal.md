@@ -1048,3 +1048,116 @@ automatically stopped broken or messy code from reaching `main`.
 - Carry-overs: PostgreSQL digest update (CI + StatefulSet together), remove the temporary `apt` and `zlib` patches, Trivy 0.76.x,
   renew the Docker Hub token before it expires.
 - Still owed: `db.py` explain-back, Entry 6 explain-back, CSRF token explain-back.
+
+## Entry 16 — 2026-11-24 — web image built, proven and scanned in CI
+
+**Problem**
+- web was checked in CI (Entry 15), but it had no image, so there was nothing Kubernetes could run.
+
+**Decision**
+- `web/Dockerfile`, hardened like the api's:
+  - the **same base image and digest** as the api (`python:3.12.15-slim-trixie@sha256:a6e34c…`), so both apps share one tested base
+    and are updated together;
+  - the **same temporary `apt` and `zlib` patches**, otherwise the Trivy gate fails on the CVEs from Entries 10 and 11;
+  - single stage (every package is a ready-made wheel), hash-locked install;
+  - an **explicit `COPY` list** (`app.py`, `api_client.py`, `dates.py`, `templates/`, `static/`) instead of `COPY . .`;
+    `.dockerignore` is the second safety net;
+  - its own non-root user, **UID 10002** (the api uses 10001), so the two apps never share an identity;
+  - no secrets in the image: `SECRET_KEY` and `API_URL` arrive at run time, and web refuses to start without them.
+- Container port 8000, the same as the api. Each container (and each Pod) has its own network address, so the numbers
+  cannot clash; a clash is only possible on the host side, which is why my local test mapped laptop port 8001 to container port 8000.
+- Build, prove and scan in the **same job** (`web-checks`): a built image exists only on the runner that built it.
+- The prove step passes throwaway values (`SECRET_KEY=ci-throwaway-value`, `API_URL=https://api.invalid`). `/health` never calls the api,
+  and `.invalid` is a reserved name that never resolves.
+- Not shipped yet: shipping web is the next step.
+
+**Implementation**
+- Branch `build/web-image`, PR #28, squash-merged as `8851614`: `web/Dockerfile`, and in `ci.yml` the steps
+  Build → Prove (`/health`) → Save → Trivy full report → Trivy gate → Show web container logs (always).
+
+**Verification**
+- Local, before CI (predictions first; all four were right):
+  - `/health` → `200 {"status":"ok"}`, served by gunicorn, with the Content-Security-Policy, `X-Content-Type-Options` and `Referrer-Policy` headers.
+  - `/ready` → `503 {"status":"not ready"}`: there is no api behind `api.invalid`, so web correctly refuses traffic.
+  - `id` → `uid=10002(freshtrack-web)`. `ls /app` → `api_client.py app.py dates.py requirements.txt static templates` (no tests).
+  - Size: 197 MB on disk, 47.9 MB compressed (api: 216 MB, 52.5 MB). Smaller because web has no database driver.
+- PR #28 (runs `45351533554` and `45351537495`): `checks`, `web-checks` (44–48 s, all 13 steps success, `85 passed`) and SonarCloud pass; `ship` skipped.
+- Trivy, web image: full report Debian 13.7 = 253 findings (UNKNOWN 17, LOW 81, MEDIUM 102, HIGH 53, CRITICAL 0),
+  plus a second table of 6 (LOW 1, MEDIUM 5). Gate: 0 fixable HIGH/CRITICAL, passed. The 53 HIGH have no released fix yet.
+- After the merge: Docker Hub got a new api tag `8851614` (no api code change: the known limitation), and `samayohub/freshtrack-web`
+  does not exist yet (HTTP 404), as predicted.
+
+**Troubleshooting**
+1. *SonarCloud quality gate failed: "Make sure that using clear-text protocols is safe here."* It flagged `http://` in
+   `API_URL=http://api.invalid`, not the throwaway `SECRET_KEY`. Not a real risk (the address can never resolve and `/health`
+   never calls it), but the fix was free: `https://api.invalid`. Fixed in code instead of marking it Safe.
+2. *The container's logs were gone.* I stopped a container started with `--rm`, which also deletes it, and its logs with it.
+   The image stayed, so `docker images` still worked. Collect logs before stopping.
+3. *The expected `api unreachable` line was not in the logs.* That run's `docker logs` showed only gunicorn's start-up lines, and
+   `/ready` had not been called in it. A local check confirmed web prints `api unreachable: URLError` when `/ready` fails.
+   Finding: the app's own log lines have no timestamp or level (Python logging is not configured), unlike gunicorn's. Later improvement, for both apps.
+4. *Cosmetic:* a comment in the Dockerfile started with a space (fixed); three comment lines in `ci.yml` are still mis-indented.
+
+**Lesson**
+- One base image for both apps means one set of base vulnerabilities to track and one upgrade to make.
+- Two containers can use the same port number because each has its own network address; only host port mappings can collide.
+- A smoke test must give the app what it needs to start, but nothing real: throwaway values, and an address that can never resolve.
+- `http` versus `https` is unencrypted versus encrypted, not internal versus external. When a scanner flags something and the fix costs nothing, I fix it rather than add an exception.
+- A container's logs belong to the container, not the image. With `--rm`, I read the logs before I stop it.
+- Least privilege also makes images smaller: web carries no database driver because it never talks to the database.
+
+**Next step**
+- Ship the web image: create `samayohub/freshtrack-web` on Docker Hub, add a hand-off step and a ship job for web.
+  Decide first: keep one workflow with explicit jobs, or move to a reusable workflow.
+- Then: a weekly scheduled re-scan of the deployed images; yamllint; the web Deployment and Service on Minikube.
+- Later improvement: configure Python logging (timestamp and level) in both apps before Loki.
+- Carry-overs: PostgreSQL digest update (CI + StatefulSet together), remove the temporary `apt` and `zlib` patches, Trivy 0.76.x,
+  renew the Docker Hub token before it expires.
+
+## Entry 17 — 2026-11-24 — web image shipped to Docker Hub; one workflow kept on purpose
+
+**Problem**
+- The web image was built, proven and scanned in every run (Entry 16), then thrown away. Kubernetes needs a published image.
+
+**Decision**
+- Ship web exactly like the api: a `main`-only hand-off of the scanned file as an artifact (`web-image`, kept 1 day),
+  and a `ship-web` job that pushes that exact file, tagged `samayohub/freshtrack-web:<commit SHA>`.
+- `ship-web` needs only `web-checks`: each app ships on its own checks (independent releases). Both checks are still
+  required by the ruleset before anything can merge.
+- Same `main`-only `dockerhub` environment and token. A Docker Hub token cannot be limited to one repository, which is
+  why the environment lock matters.
+- **One workflow with explicit jobs, not a reusable workflow (yet).** With two apps, one file read top to bottom is easier
+  for a reviewer to follow and for me to explain; the copy-paste is small and visible. A reusable workflow with per-folder
+  change detection and one summary check is planned for when the expiry-checker becomes the third image.
+- Docker Hub repository `samayohub/freshtrack-web` created as public, with a short description and an overview.
+
+**Implementation**
+- Branch `ship/web-image`, PR #30, squash-merged as `86860e9`: a hand-off step at the end of `web-checks`, a `ship-web` job
+  at the end of `ci.yml`, header comment updated (four jobs), comment indentation fixed.
+
+**Verification**
+- Before pushing: the parsed workflow showed `checks` and `ship` identical to `main`; `web-checks` gained only the hand-off
+  step; `ship-web` differed from `ship` only in the job it needs, the artifact name, the file name and the image name.
+- PR #30: `checks` and `web-checks` passed; `ship` and `ship-web` were skipped (branch, not `main`).
+- After the merge, Docker Hub: `samayohub/freshtrack-api:86860e9` (digest `sha256:1b56b28b…`) and the first web image,
+  `samayohub/freshtrack-web:86860e9` (digest `sha256:6c8d2eac…`), both pushed at 20:14 UTC.
+
+**Troubleshooting**
+1. *The `ship-web` block was pasted inside the `ship` job.* It landed after the api's "Tag the image" step. YAML accepted it:
+   `ship` would have lost its log-in, push and log-out steps, and `ship-web` would have pushed twice. On the branch both ship
+   jobs are skipped, so CI would have been green and the api would silently have stopped shipping after the merge.
+   Caught before pushing by comparing the parsed jobs with `main` ("`ship` unchanged: False", nine steps in `ship-web`).
+   Fixed by moving the block to the end of the file.
+2. *Prediction:* I expected `ship-web` to run on the branch because the job exists. It was skipped: its `if:` allows only a push to `main`.
+3. *Both images have the same tag.* Expected: the tag records the commit they were built from. An image is identified by
+   repository, tag and digest, and the two digests differ. Each Deployment names its own repository, so Argo CD cannot mix them up.
+
+**Lesson**
+- A YAML file that parses can still be wrong. Comparing the parsed jobs with `main` found a block in the wrong job that CI on a branch would never have shown.
+- Each app ships the exact file that was scanned, from its own job, on its own checks.
+- The same tag in two repositories is not a clash: the tag says which commit, the repository says which app, the digest says which bytes.
+- I chose readability over removing duplication for two apps, and wrote down when I will change that: at the third image.
+
+**Next step**
+- Dashboard refresh (warm look, summary strip, food icons) in the same PR as this entry; then the web Deployment, Service and Secret on Minikube.
+- Then: weekly scheduled re-scan of the deployed images, yamllint.

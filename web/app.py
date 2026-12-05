@@ -21,6 +21,7 @@ from flask import (
     url_for,
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
+from icons import display_name, food_icon
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,36 @@ FIELD_HELP = {
     "location": "Choose where it is stored.",
     "label_date": "Choose the date printed on the label.",
     "date_type": "Choose what the label says.",
+}
+
+
+# Example items for the landing page preview. Made up on purpose: the landing page
+# is public, so it must never show the household's real list.
+LANDING_SAMPLE = {
+    "counts": {"past": 1, "soon": 2, "later": 5},
+    "items": [
+        {
+            "name": "Milk",
+            "detail": "1 L · Fridge",
+            "icon": "bottle",
+            "group": "past",
+            "when": "2 days ago",
+        },
+        {
+            "name": "Spinach",
+            "detail": "1 bag · Fridge",
+            "icon": "leaf",
+            "group": "soon",
+            "when": "in 2 days",
+        },
+        {
+            "name": "Apples",
+            "detail": "6 · Cupboard",
+            "icon": "apple",
+            "group": "later",
+            "when": "in 3 weeks",
+        },
+    ],
 }
 
 
@@ -71,6 +102,10 @@ def create_app():
 
     def api():
         return app.config["API"]
+
+    # Display helpers for the templates. They change how things look, never the data.
+    app.jinja_env.filters["display_name"] = display_name
+    app.jinja_env.globals["food_icon"] = food_icon
 
     # --- Form protection (CSRF) ---------------------------------------------
     # Flask-WTF's CSRFProtect: every form carries a signed token that only our
@@ -115,8 +150,15 @@ def create_app():
             return jsonify(status="ready"), 200
         return jsonify(status="not ready"), 503
 
-    # --- Page 1: what's at home ----------------------------------------------
+    # --- Public landing page -------------------------------------------------
+    # The only page meant to be reachable without basic auth (see docs/architecture.md).
+    # It shows hard-coded SAMPLE data and never calls the api, so it can't leak the list.
     @app.get("/")
+    def landing():
+        return render_template("landing.html", sample=LANDING_SAMPLE)
+
+    # --- Page 1: what's at home (protected, under /app) -----------------------
+    @app.get("/app")
     def index():
         location = request.args.get("location")
         if location not in LOCATIONS:
@@ -130,7 +172,7 @@ def create_app():
         )
 
     # --- Page 2: add food ----------------------------------------------------
-    @app.get("/add")
+    @app.get("/app/add")
     def add_form():
         # Remember location and date type after "Save and add another".
         form = {
@@ -155,13 +197,13 @@ def create_app():
     def friendly(errors):
         return {field: FIELD_HELP.get(field, text) for field, text in errors.items()}
 
-    @app.post("/add")
+    @app.post("/app/add")
     def add_submit():
         form = submitted_form()
         item, errors = api().add_item(form)
         if errors:
             return render_add(form, friendly(errors), 400)
-        flash(f"{item['name']} added.")
+        flash(f"{display_name(item['name'])} added.")
         if request.form.get("again"):
             return redirect(
                 url_for(
@@ -171,10 +213,10 @@ def create_app():
         return redirect(url_for("index"))
 
     # --- Used / Discarded buttons --------------------------------------------
-    @app.post("/items/<int:item_id>/status")
+    @app.post("/app/items/<int:item_id>/status")
     def change_status(item_id):
         status = request.form.get("status", "")
-        name = request.form.get("name", "Item")[:100]
+        name = display_name(request.form.get("name", "Item")[:100])
         location = request.form.get("location")
         if status not in CLOSED_STATUSES:
             abort(400)
@@ -205,11 +247,12 @@ def create_app():
             flash("That item no longer exists.")
         else:
             flash(
-                f"{item['name']} is already {item['status']}, so it cannot be edited."
+                f"{display_name(item['name'])} is already {item['status']}, "
+                "so it cannot be edited."
             )
         return redirect(url_for("index"))
 
-    @app.get("/items/<int:item_id>/edit")
+    @app.get("/app/items/<int:item_id>/edit")
     def edit_form(item_id):
         item = api().get_item(item_id)
         if item is None or item["status"] != "active":
@@ -217,20 +260,20 @@ def create_app():
         form = {field: item[field] for field in ITEM_FIELDS}
         return render_edit(item_id, form, {})
 
-    @app.post("/items/<int:item_id>/edit")
+    @app.post("/app/items/<int:item_id>/edit")
     def edit_submit(item_id):
         form = submitted_form()
         outcome, errors = api().update_item(item_id, form)
         if outcome == "invalid":
             return render_edit(item_id, form, friendly(errors), 400)
         if outcome == "updated":
-            flash(f"{form['name']} updated.")
+            flash(f"{display_name(form['name'])} updated.")
             return redirect(url_for("index"))
         # Closed or deleted between opening the form and saving it.
         return cannot_edit(api().get_item(item_id))
 
     # --- Page 3: used and discarded (the trial record) -------------------------
-    @app.get("/history")
+    @app.get("/app/history")
     def history():
         timezone = ZoneInfo(app.config["TIMEZONE"])
         now = today(app.config["TIMEZONE"])

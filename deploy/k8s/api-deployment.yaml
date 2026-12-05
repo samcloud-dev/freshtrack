@@ -29,7 +29,7 @@ spec:
       containers:
         - name: api
           # Tag = git commit, digest = the exact bytes CI scanned and shipped.
-          image: samayohub/freshtrack-api:bc2b049bd731dd8ad70ee602648136d710822e7d@sha256:c29f61b51b013657e68e0e2f50c682ecdae33674bf161ee1a3f289841cf1457c
+          image: samayohub/freshtrack-api:91c7a0bfa0978cc232dce4170eaaeaf2653f82c8@sha256:458035fe7f9bc46582756b631491c4e4a8001af07d2fd93bb7e27d5b833abfee
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
