@@ -1,4 +1,4 @@
-# FreshTrack CI: one run per push or pull request, four jobs.
+# FreshTrack CI: validate manifests on every run; skip image jobs for manifest-only changes.
 #   checks     - api: lint, test (real PostgreSQL), scan code, build, prove /health, scan image
 #   web-checks - web: lint, test, scan code, build, prove /health, scan image
 #   ship       - main only: push the exact scanned api image to Docker Hub, tagged with the git SHA
@@ -21,7 +21,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      manifests-only: ${{ steps.paths.outputs.manifests-only }}
+    steps:
+      - name: Get the code and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect manifest-only changes
+        id: paths
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            range="$PR_BASE...$PR_HEAD"
+          else
+            range="$PUSH_BEFORE..$GITHUB_SHA"
+          fi
+
+          # If the comparison is unavailable (for example, a new branch), run image CI.
+          if paths=$(git diff --name-only --no-renames "$range" --) &&
+             [[ -n "$paths" ]] && ! grep -qv '^deploy/k8s/' <<< "$paths"; then
+            echo 'manifests-only=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'manifests-only=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  manifest-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Get the manifests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate manifests against the FreshTrack Minikube schemas
+        run: |
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output kubeconform-linux-amd64.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          echo '9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform-linux-amd64.tar.gz' | sha256sum --check
+          tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
+          ./kubeconform -strict -summary -kubernetes-version 1.36.4 "$GITHUB_WORKSPACE/deploy/k8s/"
+
   checks:
+    needs: changes
+    if: needs.changes.outputs.manifests-only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Throwaway PostgreSQL for the integration tests, same image as the cluster.
@@ -123,6 +177,8 @@ jobs:
 
   # web: same QC as the api, except ship. No database, no secrets: the tests use a fake api.
   web-checks:
+    needs: changes
+    if: needs.changes.outputs.manifests-only != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -198,7 +254,7 @@ jobs:
 
   # SHIP: push the exact scanned image to Docker Hub. Only on a push to main.
   ship:
-    needs: checks
+    needs: [checks, manifest-checks]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -234,7 +290,7 @@ jobs:
 
   # SHIP WEB: push the exact scanned web image to Docker Hub. Only on a push to main.
   ship-web:
-    needs: web-checks
+    needs: [web-checks, manifest-checks]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
