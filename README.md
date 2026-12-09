@@ -4,7 +4,7 @@ A household food expiry tracker designed to help people remember what they have,
 
 FreshTrack is Samson's DevOps, Cloud, and SRE portfolio project, with his own household as the first intended user. It connects a practical food-storage problem with hands-on work in testing, container security, continuous integration, Kubernetes, and operations.
 
-**Current stage:** Milestones 1 and 2 are done: container CI publishes the api image to Docker Hub, and the Kubernetes basics run on Minikube, with the api Ready and connected to PostgreSQL. Milestone 3 (household tracking) is in progress: the api's grocery routes (add, list, edit, mark used or discarded, history) run on Minikube, tested in CI against a real PostgreSQL, and a Kubernetes Job creates the database table. The web pages are written and checked in CI, and their image is built, proven, scanned and shipped to Docker Hub, but not yet deployed. Email reminders are planned.
+**Current stage:** Milestones 1 and 2 are done: container CI publishes the api image to Docker Hub, and the Kubernetes basics run on Minikube, with the api Ready and connected to PostgreSQL. Milestone 3 (household tracking) is done on Minikube: the api's grocery routes (add, list, edit, mark used or discarded, history) are tested in CI against a real PostgreSQL, a Kubernetes Job creates the database table, and the web pages (a public landing page at `/`, the household app under `/app`) run in the cluster behind an internal-only Service (journal Entries 18 and 20). CI also validates the Kubernetes manifests (Entry 21). Email reminders are next; there is no outside access yet (TLS and basic authentication at the edge come first).
 
 ## Contents
 
@@ -25,16 +25,16 @@ FreshTrack is Samson's DevOps, Cloud, and SRE portfolio project, with his own ho
 | Area | Current state |
 |---|---|
 | API | Flask app with `/health` and database-aware `/ready` probes, plus grocery routes: `GET /items` (active, or `?status=closed`), `POST /items`, `GET /items/<id>`, `PUT /items/<id>`, `PATCH /items/<id>` |
-| Web | Flask + HTML templates, no JavaScript: a public landing page at `/` (hard-coded sample data only) and the household app under `/app`: what's at home (a summary strip of date passed / next 3 days / later, grouped lists, filter by location, a food icon on every item), add, edit, and a used-and-discarded history. Calls the api only, never the database. CSRF-protected forms and browser security headers. Image built, scanned and shipped by CI; **not yet deployed** |
+| Web | Flask + HTML templates, no JavaScript: a public landing page at `/` (hard-coded sample data only) and the household app under `/app`: what's at home (a summary strip of date passed / next 3 days / later, grouped lists, filter by location, a food icon on every item), add, edit, and a used-and-discarded history. Calls the api only, never the database. CSRF-protected forms and browser security headers. Image built, scanned and shipped by CI; runs on Minikube (PR #35, Entry 20), reachable only inside the cluster for now |
 | Tests | api: unit tests for validation, the routes (with a fake database) and the probes; integration tests against a real PostgreSQL, skipped unless `TEST_DATABASE_URL` is set. CI sets it and runs them on every push and pull request against a throwaway PostgreSQL service container (same pinned image as the Minikube StatefulSet). web: page, api-client and date tests against a fake api (no network) |
 | Container | Both images: Gunicorn server, the same digest-pinned Python base image, hash-locked dependencies. api runs as non-root UID `10001`; web as non-root UID `10002`, with no database driver (197 MB vs the api's 216 MB) |
-| CI | api: Ruff, pytest, Bandit, Trivy source scan, image build, startup smoke test, and image scans. web: the same in a separate `web-checks` job (the source scan already covers both folders) |
+| CI | api: Ruff, pytest, Bandit, Trivy source scan, image build, startup smoke test, and image scans. web: the same in a separate `web-checks` job (the source scan already covers both folders). Kubernetes manifests: validated with kubeconform on every run; image jobs are skipped when only manifests change |
 | Registry publishing | [`samayohub/freshtrack-api`](https://hub.docker.com/r/samayohub/freshtrack-api) and [`samayohub/freshtrack-web`](https://hub.docker.com/r/samayohub/freshtrack-web) on Docker Hub, tagged with the commit SHA, pushed only from `main` |
-| Household features | In progress: items table and api routes to add, list, edit, mark used or discarded, and list history, with tests, running on Minikube (journal Entries 10 and 14). The web pages exist and are tested but are not deployed. Planned: the morning reminder |
+| Household features | Built on Minikube: add, list, edit, mark used or discarded, and history, through the web pages and the api, with tests (journal Entries 10, 14 and 20). Planned: the morning reminder |
 | Platform add-ons | Calico is installed with the Minikube profile and enforces NetworkPolicies. Planned: Ingress with TLS and basic auth, NetworkPolicies, OpenBao + External Secrets Operator + Reloader (milestone 4); Prometheus, Grafana, Loki with Grafana Alloy, Alertmanager and Argo CD (milestone 6) |
-| Deployment | Built on Minikube (PR #12): plain manifests in `deploy/k8s/` for the Namespace, api Deployment, api Service, and PostgreSQL 18 (headless Service + StatefulSet with a persistent volume), plus a database Secret created by hand (values not in Git), applied to a Minikube lab. The api Pod is Ready, `/ready` reaches the database through the Service, and data survived deleting the database Pod (journal Entry 9). A one-off `init-db` Job creates the `items` table (PR #20, journal Entry 13). Then Helm, and later a short k3s trial on AWS |
+| Deployment | Built on Minikube (PR #12): plain manifests in `deploy/k8s/` for the Namespace, api Deployment, api Service, and PostgreSQL 18 (headless Service + StatefulSet with a persistent volume), plus a database Secret created by hand (values not in Git), applied to a Minikube lab. The api Pod is Ready, `/ready` reaches the database through the Service, and data survived deleting the database Pod (journal Entry 9). A one-off `init-db` Job creates the `items` table (PR #20, journal Entry 13). web runs as a Deployment (1 replica) with a ClusterIP Service and its own hand-made Secret for `SECRET_KEY` (PR #35, Entry 20). Then Helm, and later a short k3s trial on AWS |
 
-The api runs on Minikube with its probe endpoints and grocery routes. The web pages run locally and in CI tests, but not on Minikube yet. There is no reminder worker yet. See the [architecture status rules](docs/architecture.md) for what qualifies as Built.
+The api, PostgreSQL and web run on Minikube. Nothing is reachable from outside the cluster yet: for a demo, use `kubectl port-forward`. There is no reminder worker yet. See the [architecture status rules](docs/architecture.md) for what qualifies as Built.
 
 ## Version 1 plan
 
@@ -52,7 +52,7 @@ Account registration, multiple households, native mobile apps, barcode or receip
 
 ## Architecture
 
-The following is the **planned application architecture**. Today the api (probe endpoints and grocery routes) and PostgreSQL run on Minikube; the web code exists and is checked in CI but is not deployed; the other parts are planned. The [system map](docs/system-map.html) draws this, the delivery pipeline, the Kubernetes objects and the platform tools, each marked Built, In progress, or Planned.
+The following is the **planned application architecture**. Today web, the api and PostgreSQL run on Minikube, with no outside access yet; the edge (TLS + basic authentication), the expiry checker and Mailpit are planned. The [system map](docs/system-map.html) draws this, the delivery pipeline, the Kubernetes objects and the platform tools, each marked Built, In progress, or Planned.
 
 ```mermaid
 flowchart LR
@@ -74,7 +74,7 @@ Each tool gets its own namespace, so the application and the tools that look aft
 
 | Namespace | What runs there | Job | Status |
 |---|---|---|---|
-| `freshtrack` | web, api, PostgreSQL, expiry checker | The application | api and PostgreSQL built; web code written but not deployed; expiry checker planned |
+| `freshtrack` | web, api, PostgreSQL, expiry checker | The application | web, api and PostgreSQL built; expiry checker planned |
 | ingress controller's own | Ingress controller (Traefik proposed, confirmed against current docs first) | TLS and basic authentication at the edge | Planned (milestone 4) |
 | `openbao` | OpenBao | Stores the secrets | Planned (milestone 4) |
 | `external-secrets` | External Secrets Operator | Copies secrets from OpenBao into Kubernetes Secrets | Planned (milestone 4) |
@@ -209,7 +209,7 @@ Runtime dependencies are declared in `api/requirements.in` and `web/requirements
 
 ## CI pipeline
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every branch push and every pull request, with four jobs. The `checks` job runs the first four stages for the api in order. The `web-checks` job runs at the same time on its own runner: Ruff lint and formatting, pytest and Bandit for `web/`, then it builds the web image, starts it with throwaway `SECRET_KEY` and `API_URL` values and requires `/health`, and runs the same Trivy report and gate. It has no database, no network to the api and no secrets. The `ship` job (api) runs only after a push to `main`, once `checks` has passed; the `ship-web` job does the same for web once `web-checks` has passed, so each app ships on its own checks:
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every branch push and every pull request, with six jobs. Two run first on every change: `manifest-checks` validates every file in `deploy/k8s/` with [kubeconform](https://github.com/yannh/kubeconform) (v0.8.0, checksum-verified, `-strict`, Kubernetes 1.36.4), and `changes` lists the changed files. If every change is under `deploy/k8s/`, the four image jobs below are skipped (a manifest-only run takes about 15 seconds); if the comparison is not possible, everything runs. The `checks` job runs the first four stages for the api in order. The `web-checks` job runs at the same time on its own runner: Ruff lint and formatting, pytest and Bandit for `web/`, then it builds the web image, starts it with throwaway `SECRET_KEY` and `API_URL` values and requires `/health`, and runs the same Trivy report and gate. It has no database, no network to the api and no secrets. The `ship` job (api) runs only after a push to `main`, once `checks` and `manifest-checks` have passed; the `ship-web` job does the same for web once `web-checks` and `manifest-checks` have passed, so each app ships on its own checks:
 
 | Stage | Checks |
 |---|---|
@@ -227,7 +227,7 @@ The `main` branch is protected by a repository ruleset: changes need a pull requ
 
 Both images built from one commit share that commit's SHA as their tag. That is not a clash: an image is identified by repository, tag and digest, and each Deployment names its own repository.
 
-Known limitation: `ship` and `ship-web` run on every push to `main`, whatever changed, so a commit that touches only docs or CI still publishes new api and web images under its commit SHA (same app code, new digests). Building each image only when its own folder changes is planned with the move to a reusable workflow, when the expiry-checker becomes the third image.
+Known limitation: apart from manifest-only changes, `ship` and `ship-web` run on every push to `main`, so a commit that touches only docs or CI still publishes new api and web images under its commit SHA (same app code, new digests). GitHub counts a required check that was skipped by its `if:` condition as passed, which is why the skip only happens when every change is a manifest. Building each image only when its own folder changes is planned with the move to a reusable workflow, when the expiry-checker becomes the third image.
 
 The [engineering journal](docs/journal.md) records a failure drill where an old base image passed the build and health check but failed the image vulnerability gate. Those historical scan results are evidence from that run, not a claim about today's vulnerability status.
 
@@ -247,13 +247,13 @@ The [engineering journal](docs/journal.md) records a failure drill where an old 
 
 ## Roadmap
 
-These are planned milestones, not completed features or promised dates. Milestones 1 (ship the API image) and 2 (Kubernetes basics on Minikube) are done. The order was changed on 2026-10-31: the Kubernetes basics are rehearsed on Minikube before the household features, and sequencing can still be refined.
+These are planned milestones, not completed features or promised dates. Milestones 1 (ship the API image), 2 (Kubernetes basics on Minikube) and 3 (household tracking on Minikube) are done. The order was changed on 2026-10-31: the Kubernetes basics are rehearsed on Minikube before the household features, and sequencing can still be refined.
 
 | Milestone | Planned work | Completion evidence |
 |---|---|---|
 | 1. Ship the API image (**done**) | Publish to Docker Hub after successful checks, only on `main`, tagged with the commit SHA | Pull the published image and verify `/health` (verified 2026-10-24, see journal Entry 6) |
 | 2. Kubernetes basics on Minikube (**done**) | Plain manifests: Namespace, api Deployment with probes and resource settings, ClusterIP Service, database Secret, PostgreSQL StatefulSet with persistent storage. Each container also has ephemeral-storage requests and limits. Merged in PR #12 |  api Pod Ready, `/health` reachable through the Service from inside the cluster, data kept after the database Pod is deleted (verified 2026-11-03, see journal Entry 9) |
-| 3. Implement household tracking (**in progress**) | PostgreSQL schema, item validation, add/list/edit/status/history API routes, Flask HTML interface, integration tests. Done: schema, api routes on Minikube, web pages checked in CI. Remaining: web image, web Deployment and Service on Minikube | Add groceries, see date ordering, mark used/discarded, and verify retained records |
+| 3. Implement household tracking (**done**) | PostgreSQL schema, item validation, add/list/edit/status/history API routes, Flask HTML interface with a public landing page, integration tests, web Deployment and Service on Minikube | Add groceries, see date ordering, mark used/discarded, and verify retained records (journal Entries 10, 14 and 20) |
 | 4. Package and protect | Helm chart with Minikube and AWS values, Ingress with TLS and basic authentication, NetworkPolicies, OpenBao + External Secrets Operator + Reloader | Demo the application behind TLS and a login prompt, and verify recovery through failure drills |
 | 5. Add reminders | Expiry checker as a CronJob, date-type wording, three-day window, Mailpit tests, morning schedule | Inspect captured emails for due, past-date, and no-due-item cases |
 | 6. Add delivery and operations | Argo CD, Prometheus metrics, Loki logs collected by Grafana Alloy, Grafana dashboards, Alertmanager alerts, scheduled image rescanning, resource sizing | Demonstrate a Git-driven rollout and a failed-reminder alert |
@@ -265,7 +265,7 @@ Failure drills (including the CHECK-stage drills for Ruff, pytest, Bandit, and T
 
 ```text
 freshtrack/
-├── .github/workflows/ci.yml  # api: checks, image build, smoke test, scans, ship; web: checks
+├── .github/workflows/ci.yml  # manifest validation; api and web: checks, image build, smoke test, scans, ship
 ├── api/
 │   ├── app.py                # Flask application factory, probes and grocery routes
 │   ├── validation.py         # Checks request data and returns plain-language errors
@@ -295,6 +295,8 @@ freshtrack/
 │   ├── api-deployment.yaml   # api Deployment: digest-pinned image, probes, resources, security context
 │   ├── api-service.yaml      # api ClusterIP Service (internal only)
 │   ├── init-db-job.yaml      # One-off Job that creates the items table (safe to rerun)
+│   ├── web-deployment.yaml   # web Deployment: digest-pinned image, probes, resources, Secret for SECRET_KEY
+│   ├── web-service.yaml      # web ClusterIP Service (internal only, until the edge exists)
 │   ├── postgres-service.yaml # PostgreSQL headless Service (stable DNS name)
 │   └── postgres-statefulset.yaml # PostgreSQL 18 StatefulSet with a 1Gi PVC
 ├── docs/

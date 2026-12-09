@@ -1,14 +1,16 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-11-23
+Last updated: 2026-12-09
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
-Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP
-(section 9; CHECK for the api and web, BUILD to SHIP for the api image only), and the `main` branch ruleset.
+Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
+(section 9), Kubernetes manifest validation in CI (PR #38, Entry 21), and the `main` branch ruleset.
 The api is Built: `/health`, `/ready` and the items endpoints (`GET /items`, `POST /items`, `PATCH /items/<id>`), PR #14, verified on Minikube (Entry 10);
 plus `GET /items/<id>`, `PUT /items/<id>` and `GET /items?status=closed`, PR #22, running on Minikube (PR #24, Entry 14).
 Built on Minikube (PR #12): plain Kubernetes manifests for the Namespace, api and PostgreSQL, see section 7.
-The web code is merged (PR #23) and checked in CI (PR #26, Entry 15); its image is built, proven and scanned in CI (PR #28, Entry 16) and shipped to Docker Hub (PR #30, Entry 17), but not deployed, so web as a running component is still Planned.
+web is Built: a public landing page at `/` and the household app under `/app` (PR #32, Entry 18), running on Minikube
+behind a ClusterIP Service (PR #35, images promoted in PR #39, Entry 20). It is reachable only inside the cluster;
+the edge (TLS + basic auth) is Planned.
 
 ---
 
@@ -35,7 +37,7 @@ FreshTrack **organises reminders**. It never says whether food is safe to eat.
 
 | Component | What it is | Job | Status |
 |---|---|---|---|
-| **web** | Flask + HTML templates, no JavaScript framework | The pages people see. Has no database access; it calls the api. | Code merged (PR #23) and checked in CI (PR #26); image built and scanned in CI (PR #28) and shipped (PR #30); deployment Planned |
+| **web** | Flask + HTML templates, no JavaScript framework | The pages people see. Has no database access; it calls the api. | Built (Minikube; PR #35, verified Entry 20). Landing page at `/` public, app under `/app` (PR #32, Entry 18) |
 | **api** | Flask (JSON over HTTP) | All the rules, and the only component that reads or writes the database. | Built (Minikube; PR #14, verified Entry 10) |
 | **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned |
 | **PostgreSQL** | Database | Stores items, including used and discarded ones. | Built (Minikube StatefulSet; verified Entry 9) |
@@ -97,7 +99,7 @@ The household email address is **not** stored in the database. It comes from con
 | Environment | Purpose | Email | Status |
 |---|---|---|---|
 | Laptop (WSL Ubuntu) | Write and test code | Mailpit | In use for code and tests (api and web virtual environments); Mailpit Planned |
-| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit Planned |
+| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit Planned |
 | k3s on AWS EC2, ca-central-1 (about 1 week) | Household trial and demo | Amazon SES sandbox or Gmail App Password (to decide) | Planned |
 
 AWS infrastructure is defined in a separate repo, `terraform-aws-platform`.
@@ -105,9 +107,9 @@ AWS infrastructure is defined in a separate repo, `terraform-aws-platform`.
 
 ## 7. Kubernetes objects: where each one fits FreshTrack (planned)
 
-**Rehearsal status (2026-11-11):** the objects below are **Built** on Minikube: merged to `main` in PR #12
-and verified (journal Entry 9), plus the `init-db` Job (PR #20, Entry 13). Every other row in the table after this one is still Planned.
-Both containers have CPU, memory and ephemeral-storage requests and limits.
+**Rehearsal status (2026-12-09):** the objects below are **Built** on Minikube: merged to `main` in PR #12
+and verified (journal Entry 9), plus the `init-db` Job (PR #20, Entry 13) and web (PR #35, Entry 20). Every other row in the table after this one is still Planned.
+Every container has CPU, memory and ephemeral-storage requests and limits. Every manifest is validated in CI with kubeconform (PR #38, Entry 21).
 
 | Object | What exists on Minikube | Verified |
 |---|---|---|
@@ -118,6 +120,9 @@ Both containers have CPU, memory and ephemeral-storage requests and limits.
 | Service (headless) | `postgres`, `clusterIP: None`, port 5432 | EndpointSlice points at `postgres-0` (Entry 9) |
 | StatefulSet, PVC, PV, StorageClass | PostgreSQL 18.6, PVC `data-postgres-0` (1Gi, `standard` / minikube-hostpath) | Row kept after deleting `postgres-0` (Entry 9) |
 | Job | `init-db`: runs `init_db.py` with the api image and Secret; `backoffLimit: 3`, `activeDeadlineSeconds: 120`, `ttlSecondsAfterFinished: 3600`, non-root, no token (PR #20) | `Complete 1/1`, log `Schema is ready`, existing items untouched (Entry 13) |
+| Deployment, ReplicaSet, Pod | web, 1 replica, digest-pinned image, readiness `/ready` (follows the api's readiness), liveness `/health`, requests and limits, no service account token (PR #35) | Pod Ready, pages loaded (Entry 20) |
+| Service (ClusterIP) | `web`, port 80 → named port `http`; internal only until the edge exists | Entry 20 |
+| Secret | `freshtrack-web` (key `session-signing-key`, used as `SECRET_KEY`), created by hand from a value outside the repo | Entry 20 |
 
 
 | Object | FreshTrack use |
@@ -159,7 +164,7 @@ Both containers have CPU, memory and ephemeral-storage requests and limits.
 - Hardened images: pinned base image digest, hash-locked dependencies, non-root user, small image.
 - NetworkPolicies limit who can talk to whom.
 
-## 9. Delivery pipeline (CHECK to SHIP built for the api and web)
+## 9. Delivery pipeline (CHECK to SHIP built for the api and web; manifests validated)
 
 **Check → Build → Prove → Scan → Ship.** Like a food factory: inspect the ingredients,
 cook, taste, get QC release, dispatch. Each stage is a gate; a failure stops everything after it.
@@ -173,8 +178,18 @@ cook, taste, get QC release, dispatch. Each stage is a gate; a failure stops eve
 | 5 | SHIP | Dispatch | Push to Docker Hub tagged with the git SHA, **only on `main`** | Nothing new: it only releases what passed every gate. A token in the `main`-only environment `dockerhub` | **Built** for the api (PR #10) and web (job `ship-web`, PR #30) |
 
 ```
-Built today (.github/workflows/ci.yml, four jobs):
+Built today (.github/workflows/ci.yml, six jobs):
 
+job "manifest-checks" (every push and PR):
+  download kubeconform v0.8.0 (HTTPS only) → check its SHA-256
+  → kubeconform -strict, Kubernetes 1.36.4, every file in deploy/k8s/
+
+job "changes" (every push and PR):
+  list the changed files → manifests-only=true if every one is under deploy/k8s/
+  (if the comparison is unavailable, e.g. a new branch: false, so everything runs)
+  manifests-only=true → "checks", "web-checks", "ship", "ship-web" are skipped
+
+job "checks" (needs: changes):
 push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit → Trivy fs
   → build api image (tag = commit SHA) → start it, call /health
   → docker save → Trivy image: full report → Trivy image: gate
@@ -182,18 +197,18 @@ push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit → T
   → show container logs (always)
                           (a failed step stops the steps after it)
 
-job "ship" (push to main only, needs: checks, environment: dockerhub):
+job "ship" (push to main only, needs: checks + manifest-checks, environment: dockerhub):
   download image.tar → docker load → tag samayohub/freshtrack-api:<commit SHA>
   → docker login (token via stdin) → docker push → docker logout (always)
 
-job "web-checks" (every push and PR, runs alongside "checks", no secrets, no database):
+job "web-checks" (needs: changes; runs alongside "checks", no secrets, no database):
   Ruff lint → Ruff format → pytest (fake api) → bandit
   → build web image (tag = commit SHA) → start it with throwaway SECRET_KEY / API_URL, call /health
   → docker save → Trivy image: full report → Trivy image: gate
   → (main only) hand web-image.tar to the ship-web job as an artifact (kept 1 day)
   → show container logs (always)
 
-job "ship-web" (push to main only, needs: web-checks, environment: dockerhub):
+job "ship-web" (push to main only, needs: web-checks + manifest-checks, environment: dockerhub):
   download web-image.tar → docker load → tag samayohub/freshtrack-web:<commit SHA>
   → docker login (token via stdin) → docker push → docker logout (always)
 SonarCloud runs alongside through Automatic Analysis (its GitHub app, not ci.yml).
@@ -201,14 +216,21 @@ Its quality gate must pass before merge.
 ```
 
 **What the pipeline does not cover yet (honest limits)**
-- `ship` and `ship-web` run on every push to `main`, whatever changed, so a docs-only or CI-only commit still publishes
-  new api and web images (same app code, new digests). Decided (2026-11-24): keep one workflow with explicit jobs while there
-  are two apps, because it is easiest to read and explain; move to a reusable workflow with per-folder change detection
-  when the expiry-checker becomes the third image.
+- Manifest-only changes skip the image jobs (PR #38). Any other change, including docs-only or CI-only, still runs them,
+  so `ship` and `ship-web` publish new api and web images on `main` (same app code, new digests). Decided (2026-11-24): keep
+  one workflow with explicit jobs while there are two apps, because it is easiest to read and explain; move to a reusable
+  workflow with per-folder change detection when the expiry-checker becomes the third image.
+- GitHub reports a job skipped by its `if:` as "Success", even when it is a required check
+  ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
+  That is why `changes` skips the image jobs only when every changed file is a manifest, and runs everything when unsure.
+- The same Trivy image pin appears five times in `ci.yml`; an upgrade must change all five.
+- Fixable vulnerabilities in the base image are patched by hand: exact Debian package versions in both Dockerfiles
+  (four advisories so far, Entries 11 and 19). An automatic process (base image updates, a scheduled re-scan, a fix deadline) is Planned.
 - Trivy `fs` reads `api/requirements.txt` (runtime packages) but not `api/requirements-dev.txt`
   (pytest, Ruff, bandit). Dev tools never go into the image.
 - Trivy `fs` scans files as they are now, not old commits. Git history secret scanning (gitleaks) is not in place.
-- Misconfiguration scanning (Dockerfile, Kubernetes YAML in `deploy/k8s/`) and YAML linting are not on yet.
+- Kubernetes YAML is checked against the API schemas (kubeconform: wrong fields, wrong types). Misconfiguration scanning
+  (risky settings in a Dockerfile or a valid manifest, for example a container running as root) and YAML linting are not on yet.
 - The image is scanned only when code is pushed. A weekly scheduled re-scan (to notice new fixes) is planned.
 - The image gate ignores HIGH/CRITICAL vulnerabilities with no fix yet; they still ship and are listed in the full report.
 
@@ -224,18 +246,22 @@ each push runs CI twice (`push` and `pull_request`); accepted because a run take
 - The Docker Hub token (Read & Write, 90-day expiry) is a secret in the GitHub environment `dockerhub`,
   which only the `main` branch may use. Feature branches and pull requests never see it.
   The username is an environment variable (not sensitive). Login uses `docker login --password-stdin`, not a third-party action.
-- The image is scanned before it is pushed: `ship` needs `checks`, so a vulnerable image never reaches the registry.
+- The image is scanned before it is pushed: `ship` needs `checks` (and `ship-web` needs `web-checks`), so a vulnerable image
+  never reaches the registry. Both also need `manifest-checks`: nothing ships from a commit with invalid manifests.
+- kubeconform is downloaded over HTTPS only and checked against a SHA-256 written in the workflow before it runs.
 - The image that ships is the exact file that was scanned (passed as an artifact), not a rebuild.
 - Tags are the commit SHA only, never `latest`, so every published image traces back to one commit.
 - The `main` branch is protected by the ruleset `protect-main`: pull request required (squash only, 0 approvals
-  because I work alone), `checks` and `SonarCloud Code Analysis` must pass, branch must be up to date,
+  because I work alone), `checks`, `web-checks` and `SonarCloud Code Analysis` must pass, branch must be up to date,
   no force push, no deletion, empty bypass list. Tested: a direct push was rejected (GH013).
 - Trivy reads the image as a read-only tar file (`docker save`), never through the Docker socket.
-- The api image runs as non-root user 10001, from a base image pinned by digest.
+- The api image runs as non-root user 10001 and the web image as 10002, both from the same base image pinned by digest.
 
 **Speed**
 - Branch and PR runs: about 50 seconds (`checks` only). A `main` run with SHIP: about 1 min 22 s
   (run `40141996431`: `checks` 49 s, `ship` 26 s, plus the artifact hand-off).
+- Latest full `main` run with both images: about 2 minutes (run `47460900527`, all six jobs).
+  A manifest-only `main` run: 15 seconds (run `47465507816`; image jobs skipped).
 - Earlier, before SHIP: about 40 seconds (run `38953043940`). The two image-scan steps share one
   Trivy database download (`--cache-dir`); no other caches are used.
 - `timeout-minutes: 10` on each job. `concurrency` cancels outdated pull request runs; runs on `main` are never cancelled.

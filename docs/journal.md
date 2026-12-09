@@ -1161,3 +1161,160 @@ automatically stopped broken or messy code from reaching `main`.
 **Next step**
 - Dashboard refresh (warm look, summary strip, food icons) in the same PR as this entry; then the web Deployment, Service and Secret on Minikube.
 - Then: weekly scheduled re-scan of the deployed images, yamllint.
+
+---
+
+## Entry 18 — 2026-11-24 — Public landing page at `/`, household app moved to `/app` (written 2026-12-09)
+
+**Problem**
+- Someone opening FreshTrack for the first time (a recruiter, a friend, a family member) saw the household's grocery list
+  straight away. There was no page that explains what FreshTrack is without showing private data.
+- Later, basic authentication at the Ingress must protect the list. That is much simpler if every private page sits under one path.
+
+**Decision**
+- Landing page at `/`, **public**. The household app moves under **`/app`** (list, add, edit, status buttons, history),
+  which the Ingress will protect with basic auth. One prefix to protect means one rule, and a new page under `/app` is protected automatically.
+- The landing page shows a **hard-coded sample** (milk, spinach, apples) and **never calls the api**, so it cannot leak the real list
+  and still renders when the api is down.
+- No mention of the morning email until reminders exist (no "coming soon" promises).
+- Date wording stays neutral: best before is about quality; an expiration date is firmer, and people should follow the package.
+  FreshTrack never says whether food is safe.
+- Styling fits the Content-Security-Policy (no inline `<style>`, no `data:` images): a separate `landing.css`, the shared
+  `style.css` variables, the `_icons.html` macro and `pattern.svg` as a file. System fonts only.
+
+**Implementation**
+- PR #32, squash-merged as `c562ae0`: `LANDING_SAMPLE` and a `landing()` route in `web/app.py`; every household route
+  renamed to `/app/...`; `landing.html` (extends `base.html`), `landing.css`, new icons in `_icons.html`; tests updated for the new paths,
+  plus landing tests (renders with the api down, shows sample data only).
+
+**Verification**
+- CI on `main` for `c562ae0`: run `45508180089`, success (all jobs).
+- `test_landing_page_never_calls_the_api` sets the fake api to "down" and still requires the sample items on the page.
+
+**Troubleshooting**
+- The dashboard's heading rule (`h2`) also styled the landing page headings. Narrowed it to `.group h2` so each page keeps its own look.
+
+**Lesson**
+- Designing the URL layout around the security boundary early (public `/`, private `/app`) makes the later Ingress rule one line instead of a list I have to keep in sync.
+- A public page must be built so it *cannot* show private data (no api call at all), not just so it *does not*.
+
+**Next step**
+- Deploy web to Minikube (Deployment, Service, Secret).
+
+---
+
+## Entry 19 — 2026-11-29 and 2026-12-04 — Trivy gate catches zstd and OpenSSL CVEs; both images patched (written 2026-12-09)
+
+**Problem**
+- The image gate (fixable HIGH/CRITICAL fails the build) stopped both images twice in one week:
+  - 2026-11-29: `libzstd1`, CVE-2026-124851, fixed by Debian in `1.5.7+dfsg-1+deb13u1` (DSA-6657-1).
+  - 2026-12-04: OpenSSL, CVE-2026-107494 and CVE-2026-124709, fixed in `3.5.10-1~deb13u1` (DSA-6682-1).
+- The pinned Python base image (October) did not contain these fixes yet.
+
+**Decision**
+- Same approach as the apt and zlib fixes (Entry 11): upgrade only the affected Debian packages to the exact fixed versions,
+  in both Dockerfiles, with the CVE and advisory written next to each line, to be removed once the base image includes them.
+- OpenSSL is three packages (`openssl`, `libssl3t64`, `openssl-provider-legacy`). All three are upgraded together:
+  upgrading only `openssl` would leave the vulnerable library that Python actually loads.
+
+**Implementation**
+- PR #34, `91c7a0b`: `libzstd1` added to the temporary patch block in `api/Dockerfile` and `web/Dockerfile`.
+- In PR #35 (`d6d78d5`, see Entry 20): `openssl`, `libssl3t64` and `openssl-provider-legacy` added to both blocks.
+
+**Verification**
+- CI on `main`: run `46294233149` (`91c7a0b`) and run `47441700152` (`d6d78d5`), both success, so the Trivy gate passed on both images.
+
+**Troubleshooting**
+- None recorded: the same steps as Entry 11 (read the Trivy report, find the fixed version in the Debian advisory, pin it, rebuild).
+
+**Lesson**
+- The gate works: it stopped vulnerable images before they reached Docker Hub.
+- The fix process does not scale. The patch list has grown to four advisories and is maintained by hand, and I only find out when I happen to push.
+  Exact version pins can also break the build later, when Debian replaces that version with a newer fix.
+  This needs an automatic process, not more lines.
+
+**Next step**
+- Decide and build a process for fixable vulnerabilities (automatic base image updates, a scheduled re-scan, a written fix deadline).
+
+---
+
+## Entry 20 — 2026-12-04 — web runs on Minikube; api, init-db and web promoted to `179630a` (written 2026-12-09)
+
+**Problem**
+- The web image was shipped (Entry 17) but nothing ran it. The household could not use FreshTrack in the cluster.
+
+**Decision**
+- A web **Deployment** with 1 replica for now (2 replicas and a PodDisruptionBudget come with scaling work), and a **ClusterIP Service**
+  `web` on port 80. ClusterIP means it is reachable only inside the cluster: no outside access until the Ingress with TLS and basic auth exists.
+- `API_URL=http://api.freshtrack:80`: the api Service's DNS name in the `freshtrack` namespace.
+- `SECRET_KEY` comes from a Secret `freshtrack-web` (key `session-signing-key`), created by hand from a value outside Git, like the database Secret.
+- Same image rules as the api: tag = commit, plus the digest of the exact bytes CI scanned and shipped.
+- `automountServiceAccountToken: false`: web never talks to the Kubernetes API, so its Pod gets no token.
+- Probes: liveness `/health` (process alive), readiness `/ready` (only Ready when the api answers its own `/ready`).
+- Resources: requests 50m CPU / 96Mi memory / 64Mi ephemeral storage; limits 250m / 192Mi / 256Mi.
+
+**Implementation**
+- PR #35, `d6d78d5`: `deploy/k8s/web-deployment.yaml` and `web-service.yaml` (plus the OpenSSL patch, Entry 19, and the api and init-db images moved to `91c7a0b`).
+- PR #39, `196c5c4`: api, init-db and web all moved to the image from `179630a`
+  (api `sha256:6d0f48b2…`, web `sha256:9998b631…`), so the cluster runs the OpenSSL-patched images.
+- Applied by hand with `kubectl apply` (Argo CD is planned).
+
+**Verification**
+- CI: run `47441700152` (`d6d78d5`) and run `47465507816` (`196c5c4`), both success.
+- On Minikube, I checked that the web Pod was Ready and that the pages loaded.
+
+**Troubleshooting**
+1. The first version of the Deployment had no `resources` block. Added it in the same PR, so the scheduler knows what the Pod needs
+   and a runaway Pod cannot take the whole node.
+2. The Pod also mounted a service account token it never uses. Turned that off (`automountServiceAccountToken: false`).
+
+**Lesson**
+- web depends on the api, and the readiness probe says so: if the api is down, web stops receiving traffic instead of showing errors.
+- A ClusterIP Service is the safe default for a private app. Exposure is a separate, deliberate step with TLS and basic auth.
+- Promoting an image means updating every manifest that uses it. The init-db Job uses the api image too, and was nearly left on the old one.
+
+**Next step**
+- Validate the manifests in CI, and stop rebuilding images when only manifests change.
+
+---
+
+## Entry 21 — 2026-12-04 — CI validates the manifests and skips image jobs for manifest-only changes (written 2026-12-09)
+
+**Problem**
+- Nothing in CI checked the Kubernetes YAML. A typo in a manifest was only found by `kubectl apply`.
+- A commit that changed only an image line in `deploy/k8s/` still ran every image job and published new api and web images:
+  same code, new digests, about 2 minutes of work for nothing.
+
+**Decision**
+- New job **`manifest-checks`**: validate every file in `deploy/k8s/` with **kubeconform** v0.8.0 (`-strict`, Kubernetes 1.36.4,
+  the same version as the Minikube profile). Downloaded over HTTPS only, then checked against a SHA-256 written in the workflow before it runs.
+- New job **`changes`**: list the changed files. If every one is under `deploy/k8s/`, set `manifests-only=true`, and `checks`,
+  `web-checks`, `ship` and `ship-web` are skipped. If the comparison is not possible (for example, a new branch), run everything (safe default).
+- `ship` and `ship-web` now also need `manifest-checks`: no image ships from a commit whose manifests are invalid.
+
+**Implementation**
+- PR #38, `179630a`: the two jobs at the top of `ci.yml`, `needs`/`if` on the image jobs, and a new header comment.
+  A second commit made curl refuse anything but HTTPS (`--proto '=https' --proto-redir '=https'`).
+
+**Verification**
+- Run `47460900527` (`179630a`, code and CI change): all six jobs succeeded and both images shipped.
+- Run `47465507816` (`196c5c4`, manifests only): `changes` and `manifest-checks` succeeded; `checks`, `web-checks`, `ship` and
+  `ship-web` were **skipped**. The run took 15 seconds (02:06:23 to 02:06:38 UTC) instead of about 2 minutes.
+
+**Troubleshooting**
+1. PR #36 and PR #37, both titled "Build/web image", came from an old branch that was already merged (PR #28).
+   #36 changed only blank lines and one full stop in a comment; #37 was empty. Nothing broke, but the history is noisy.
+   Cause: old local branches kept around after merging. Fix: delete a branch as soon as its PR is merged.
+2. The manifests-only branch `deploy/web-minikube` was left with uncommitted edits that were already on `main` (PR #39). Checked with
+   `git diff origin/main` (only blank lines differed), then discarded the edits and deleted the branch.
+
+**Lesson**
+- Cheap, fast checks should run on every change; expensive ones only when their inputs change.
+- When CI skips a job on purpose, the condition must fail safe: if it cannot tell what changed, run everything.
+- GitHub treats a required check that was skipped by its `if:` as passing ("A job that is skipped will report its status as
+  'Success'", [GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)),
+  so skipping must only happen when skipping is really safe.
+- Delete merged branches. Old branches got merged twice and nearly hid finished work under uncommitted edits.
+
+**Next step**
+- A process for fixable vulnerabilities (Entry 19), then the expiry-checker and Mailpit.
