@@ -224,8 +224,15 @@ Its quality gate must pass before merge.
   ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
   That is why `changes` skips the image jobs only when every changed file is a manifest, and runs everything when unsure.
 - The same Trivy image pin appears five times in `ci.yml`; an upgrade must change all five.
-- Fixable vulnerabilities in the base image are patched by hand: exact Debian package versions in both Dockerfiles
-  (four advisories so far, Entries 11 and 19). An automatic process (base image updates, a scheduled re-scan, a fix deadline) is Planned.
+- Fixable vulnerabilities, decided 2026-12-09 (Entry 22), in four layers:
+  1. Each build runs `apt-get upgrade`, so every Debian fix published so far is in the image (**Built**, replacing the
+     hand-written package pins of Entries 11 and 19). Trade-off: builds are not byte-for-byte reproducible; deploys use the scanned digest.
+  2. Dependabot opens weekly PRs for the base image digest, Python lock files and Actions SHAs, with a cooldown (Planned).
+  3. A weekly scheduled Trivy re-scan of the image digests in `deploy/k8s/`, to notice fixes released after the last build (Planned).
+  4. A written fix deadline (CRITICAL within 2 days, HIGH within 7) and `.trivyignore` entries with an expiry date
+     for accepted risks (Planned).
+- An image only gets new fixes when it is rebuilt. Until the weekly re-scan exists, a fix published after the last
+  build is not noticed until the next code change.
 - Trivy `fs` reads `api/requirements.txt` (runtime packages) but not `api/requirements-dev.txt`
   (pytest, Ruff, bandit). Dev tools never go into the image.
 - Trivy `fs` scans files as they are now, not old commits. Git history secret scanning (gitleaks) is not in place.

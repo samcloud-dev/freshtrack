@@ -233,7 +233,8 @@ The [engineering journal](docs/journal.md) records a failure drill where an old 
 
 ## Security and current limits
 
-- The API image uses a digest-pinned base, installs hash-verified wheels, and runs as non-root UID `10001` with Gunicorn's control socket disabled.
+- Both images use the same digest-pinned base, install hash-verified wheels, and run as non-root users (api `10001`, web `10002`) with Gunicorn's control socket disabled.
+- Each image build installs every Debian update published so far (`apt-get upgrade`), because the official base image is rebuilt less often than Debian releases security fixes. Builds are therefore not byte-for-byte reproducible; what runs is fixed by deploying the digest of the exact image that was scanned (journal Entry 22).
 - GitHub Actions are pinned to commit SHAs. The workflow token has read-only repository access, and checkout does not persist credentials.
 - Trivy scans the saved image through a read-only file mount without receiving the Docker socket.
 - The Docker Hub token (Read & Write, with an expiry date) is stored only in the GitHub environment `dockerhub`, which only the `main` branch can use. Feature branches and pull requests never receive it. Images are tagged only with the commit SHA, never `latest`.

@@ -1327,3 +1327,66 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Next step**
 - A process for fixable vulnerabilities (Entry 19), then the expiry-checker and Mailpit.
+
+---
+
+## Entry 22 — 2026-12-09 — Fixable vulnerabilities: from hand-written package pins to `apt-get upgrade`
+
+**Problem**
+- Every new Debian security advisory meant a hand-written pin in both Dockerfiles (`openssl=3.5.10-1~deb13u1` and so on):
+  four advisories in a month (Entries 11 and 19). I only found out when the Trivy gate failed on a push.
+- The base image was pinned on 2026-10-16. A newer one, `python:3.12.16-slim-trixie`, was published on 2026-11-28.
+
+**Decision**
+- Before changing anything, measure:
+  - Prediction: the new base already contains the apt and zlib fixes, but not zstd or OpenSSL.
+  - Trivy 0.75.0 on the new base (fixable HIGH/CRITICAL only): **7 HIGH**, all zstd and OpenSSL; apt and zlib absent. Prediction correct.
+  - `apt-cache madison` inside the new base: every package has exactly **one version per repository**, for example
+    `libzstd1 1.5.7+dfsg-1+deb13u1` (trixie-security) and `1.5.7+dfsg-1` (trixie). Once Debian publishes a newer fix, the pinned
+    version disappears from the mirror and `apt-get install openssl=3.5.10-1~deb13u1` fails: the pins would break the build.
+  - `apt list --upgradable` showed security updates the gate never flagged and the pins never covered: `libc6`/`libc-bin`
+    (`2.41-12+deb13u6`), `passwd`/`login.defs` (`1:4.17.4-2+deb13u1`).
+- Replace the pins with `apt-get upgrade` in both Dockerfiles, and move to the new base image. A process in four layers;
+  this entry builds layer 1 (the others are recorded in `docs/architecture.md`, section 9):
+  1. `apt-get upgrade` at build time (this entry).
+  2. Dependabot for the base image digest, Python lock files and Actions SHAs, with a cooldown.
+  3. A weekly scheduled Trivy re-scan of the deployed digests.
+  4. A written fix deadline and `.trivyignore` entries with an expiry date.
+- I checked whether `apt-get upgrade` in a Dockerfile is "bad practice". The old advice ("Avoid `RUN apt-get upgrade`") is no longer in
+  [Docker's best practices](https://docs.docker.com/build/building/best-practices/); hadolint's
+  [DL3005](https://github.com/hadolint/hadolint/wiki/DL3005) flags only `dist-upgrade` and calls its own rationale outdated;
+  [Python Speed](https://pythonspeed.com/articles/security-updates-in-docker/) recommends upgrading.
+  Plain `upgrade` only updates installed packages; `dist-upgrade` can add or remove packages, so I do not use it.
+
+**Implementation**
+- Branch `fix/auto-security-updates`. In `api/Dockerfile` and `web/Dockerfile`:
+  - `FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` (index digest from
+    `docker buildx imagetools inspect`; image created 2026-11-24).
+  - The pinned `apt-get install --only-upgrade` block and its CVE list replaced by
+    `apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*`,
+    still before `USER`, so it runs as root and the app does not.
+
+**Verification**
+- Built both images locally and ran the CI gate (Trivy 0.75.0, `--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1`):
+  exit code 0 for api and web, 0 vulnerabilities in Debian 13.8 and in every Python package.
+- Inside the api image (`dpkg-query`): `openssl` and `libssl3t64` `3.5.10-1~deb13u1`, `libzstd1 1.5.7+dfsg-1+deb13u1`,
+  `libc6 2.41-12+deb13u6`, `passwd 1:4.17.4-2+deb13u1`; user ID `10001`.
+- After the merge (PR #41, `12d09b7`), CI shipped both images; the manifests' digests match Docker Hub
+  (api `sha256:350c1cad…`, web `sha256:312c8301…`).
+- Rolled out on Minikube 2026-12-09 (`kubectl apply -f deploy/k8s/`): api and web `1/1 Running` with 0 restarts on the `12d09b7`
+  digests; the init-db Job ran again, `Complete 1/1` in 38 s, log `INFO Schema is ready`. Prediction: web's readiness would not
+  flicker during the api rollout, because the new api Pod becomes Ready before the old one is removed. Both Pods rolled with 0 restarts.
+
+**Troubleshooting**
+- My first scan command piped Trivy into `grep`, which on this machine is `ugrep` and rejected the pattern. The result looked like a failure
+  (exit code 141, a broken pipe) although the scan itself was fine. Saving the full output to a file and reading Trivy's own exit code fixed it.
+
+**Lesson**
+- Pinning exact OS package versions looks precise, but the mirror only keeps the newest one, so the pin is a build break waiting to happen.
+- A gate that only flags HIGH/CRITICAL is not a list of everything to patch: the pins missed `libc6` and `passwd` updates.
+- Reproducibility comes from deploying the scanned digest, not from rebuilding the same bytes.
+- Docker's layer cache can reuse an old `apt-get upgrade` layer. CI starts from a fresh runner, so it always gets fresh packages; locally I use `docker build --pull --no-cache` when it matters.
+- An image only gets new fixes when it is rebuilt, which is why the weekly re-scan (layer 3) matters.
+
+**Next step**
+- The workflow refactor (per-folder change detection, Trivy in one place), Dependabot, the weekly re-scan, and a startup probe for web (Entry 20).
