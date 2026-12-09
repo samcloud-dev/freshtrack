@@ -1371,6 +1371,11 @@ automatically stopped broken or messy code from reaching `main`.
   exit code 0 for api and web, 0 vulnerabilities in Debian 13.8 and in every Python package.
 - Inside the api image (`dpkg-query`): `openssl` and `libssl3t64` `3.5.10-1~deb13u1`, `libzstd1 1.5.7+dfsg-1+deb13u1`,
   `libc6 2.41-12+deb13u6`, `passwd 1:4.17.4-2+deb13u1`; user ID `10001`.
+- After the merge (PR #41, `12d09b7`), CI shipped both images; the manifests' digests match Docker Hub
+  (api `sha256:350c1cad…`, web `sha256:312c8301…`).
+- Rolled out on Minikube 2026-12-09 (`kubectl apply -f deploy/k8s/`): api and web `1/1 Running` with 0 restarts on the `12d09b7`
+  digests; the init-db Job ran again, `Complete 1/1` in 38 s, log `INFO Schema is ready`. Prediction: web's readiness would not
+  flicker during the api rollout, because the new api Pod becomes Ready before the old one is removed. Both Pods rolled with 0 restarts.
 
 **Troubleshooting**
 - My first scan command piped Trivy into `grep`, which on this machine is `ugrep` and rejected the pattern. The result looked like a failure
@@ -1384,5 +1389,4 @@ automatically stopped broken or messy code from reaching `main`.
 - An image only gets new fixes when it is rebuilt, which is why the weekly re-scan (layer 3) matters.
 
 **Next step**
-- Merge, let CI ship the new images, then promote the new digests in `deploy/k8s/` (api, init-db, web).
-- Then the workflow refactor (per-folder change detection, Trivy in one place), Dependabot, the weekly re-scan, and a startup probe for web (Entry 20).
+- The workflow refactor (per-folder change detection, Trivy in one place), Dependabot, the weekly re-scan, and a startup probe for web (Entry 20).

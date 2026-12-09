@@ -33,7 +33,7 @@ spec:
       containers:
         - name: init-db
           # Same scanned image as the api: it already contains init_db.py.
-          image: samayohub/freshtrack-api:179630a2fc8e2b4c8d8df91e8a7e4d387e038253@sha256:6d0f48b2e061e4631cfdf595cdf82d9975214cb41080eb5958192fa8d8d4c6a9
+          image: samayohub/freshtrack-api:12d09b7c7da04aee5abf493be4a5a7e76ea9691c@sha256:350c1cad66e5ba173a0a0001b42457c2c66bab4d34f08285c94a4174c857ce97
           # Run the script instead of the image's default command (gunicorn).
           command: ["python", "init_db.py"]
           env:
