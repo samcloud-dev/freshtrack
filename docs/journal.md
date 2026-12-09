@@ -1262,6 +1262,15 @@ automatically stopped broken or messy code from reaching `main`.
 **Verification**
 - CI: run `47441700152` (`d6d78d5`) and run `47465507816` (`196c5c4`), both success.
 - On Minikube, I checked that the web Pod was Ready and that the pages loaded.
+- Re-checked 2026-12-09 after restarting the cluster (`kubectl -n freshtrack get pods,deploy,svc -o wide`): `api`, `postgres-0`
+  and `web` all `1/1 Running`; both Deployments run the `179630a` images with the digests above; Services `api` and `web`
+  are ClusterIP on port 80, and `postgres` is headless on 5432.
+
+**Found during the re-check**
+- web had 12 restarts against the api's 8. Its last stop was exit code 137 (SIGKILL): the liveness probe timed out while
+  the node was still starting (`Liveness probe failed: … context deadline exceeded`), so the kubelet killed it and started it again.
+  The api has a startup probe, which holds back the liveness checks until the app is up; web has none. web recovered on its own and was Ready.
+  Follow-up: give web a startup probe like the api's.
 
 **Troubleshooting**
 1. The first version of the Deployment had no `resources` block. Added it in the same PR, so the scheduler knows what the Pod needs
