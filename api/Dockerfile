@@ -1,5 +1,5 @@
-# Base: official Python 3.12 on Debian "trixie" slim, pinned by digest (checked 2026-10-16).
-FROM python:3.12.15-slim-trixie@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0bb1784edc11b1
+# Base: official Python 3.12 on Debian "trixie" slim, pinned by digest (checked 2026-12-09).
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 # Send logs out immediately (no buffering), and don't write .pyc cache files.
 ENV PYTHONUNBUFFERED=1 \
@@ -8,19 +8,10 @@ ENV PYTHONUNBUFFERED=1 \
 # All following commands run inside /app in the image.
 WORKDIR /app
 
-# Temporary: security fixes not yet in the base image. Remove each one when the base image includes it.
-#   apt:  CVE-2026-109518, fixed in 3.0.4 (DSA-6607-1)
-#   zlib: CVE-2026-76844, CVE-2026-85091, fixed in 1:1.3.dfsg+really1.3.1-1+deb13u1 (DSA-6613-1)
-#   zstd: CVE-2026-124851, fixed in 1.5.7+dfsg-1+deb13u1 (DSA-6657-1)
-#   openssl: CVE-2026-107494, CVE-2026-124709, fixed in 3.5.10-1~deb13u1 (DSA-6682-1)
+# Install every Debian update published so far. The base image is rebuilt less often than
+# Debian releases security fixes, so each build picks up the fixes the base image does not have yet.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends --only-upgrade \
-      apt=3.0.4 libapt-pkg7.0=3.0.4 \
-      zlib1g=1:1.3.dfsg+really1.3.1-1+deb13u1 \
-      libzstd1=1.5.7+dfsg-1+deb13u1 \
-      openssl=3.5.10-1~deb13u1 \
-      libssl3t64=3.5.10-1~deb13u1 \
-      openssl-provider-legacy=3.5.10-1~deb13u1 \
+ && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 
 # Install runtime packages first. Docker reuses this layer when only the code changes.
