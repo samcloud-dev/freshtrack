@@ -36,6 +36,13 @@ spec:
                 secretKeyRef:
                   name:  freshtrack-web
                   key:  session-signing-key
+          # Started = has the app finished booting? The other probes wait for this.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            periodSeconds: 2
+            failureThreshold: 15
           livenessProbe:
             httpGet:
               path: /health
