@@ -1390,3 +1390,53 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Next step**
 - The workflow refactor (per-folder change detection, Trivy in one place), Dependabot, the weekly re-scan, and a startup probe for web (Entry 20).
+
+---
+
+## Entry 23 — 2026-12-12 — web gets a startup probe; the release plan changes
+
+**Problem**
+- The Minikube lab would not start: `minikube profile list` failed with "The command 'docker' could not be found in this WSL 2 distro".
+  Docker Desktop was not running with WSL integration enabled.
+- web had liveness and readiness probes but no startup probe. During boot, the liveness probe already checked `/health`
+  with its defaults (every 10 s, 1 s timeout, 3 failures). A slow start could get web killed with exit code 137 (Entry 20).
+  After the lab restart, the event log showed it again: `Liveness probe failed: ... connect: connection refused` on the old web Pod.
+
+**Decision**
+- Add a startup probe to web, the same shape as the api's: `/health`, every 2 s, up to 15 failures (30 s to boot).
+  `/health` and not `/ready`, because `/ready` depends on other services. A startup or liveness probe that checks a dependency
+  turns a database outage into a restart loop, and restarting web cannot fix the database.
+- Change the release plan. The first release, v1.0.0, about two weeks away, aims to include the expiry checker, Ingress with TLS and basic
+  authentication, a Helm chart, Argo CD and a k3s deployment on AWS. The workflow refactor, Dependabot, the weekly re-scan
+  and the fix-deadline policy (Entry 22, layers 2–4) move to after the release, together with OpenBao and monitoring.
+
+**Implementation**
+- Started Docker Desktop with WSL integration for Ubuntu, then `minikube start -p freshtrack`.
+- Branch `fix/web-startup-probe`: added `startupProbe` to `deploy/k8s/web-deployment.yaml`, above the liveness probe.
+- Checked before applying: YAML parse, then `kubectl apply --dry-run=server` (accepted). Applied to Minikube, then merged as PR #43 (`ff45016`).
+
+**Verification**
+- After the restart: api, postgres and web `1/1 Running`; `data-postgres-0` Bound; the `items` table still held
+  3 active and 2 used items, so the data survived the shutdown on the PVC.
+- Rollout: the new web Pod logged `Startup probe failed ... connection refused` once while booting, then became Ready with
+  0 restarts. No liveness failure on the new Pod.
+- The old Pod was stopped only after the new one was Ready (2 web Pods for about 5 s). web uses the default rolling update
+  (`maxSurge 25%` rounds up to 1, `maxUnavailable 25%` rounds down to 0 for 1 replica), so the update had no downtime.
+- CI on `ff45016`: `changes` and `manifest-checks` succeeded; `checks`, `web-checks`, `ship` and `ship-web` were skipped,
+  so no image was rebuilt or pushed. The cluster still runs the scanned `12d09b7` images.
+
+**Troubleshooting**
+- `kubectl get pods` showed `Unknown` right after `minikube start`: the kubelet had not reported yet. I waited with `kubectl wait --for=condition=Ready`
+  instead of reacting to the first status.
+- `git branch -d` refuses squash-merged branches ("not fully merged"), because the squash creates a new commit ID.
+  `git diff --stat origin/main <branch>` printed nothing, which proved the content was on main, so `git branch -D` was safe.
+
+**Lesson**
+- Liveness and startup probes check only the app itself; readiness may check dependencies.
+- A startup probe ends as soon as the app answers, unlike a fixed `initialDelaySeconds`, so fast boots are not slowed down.
+- Zero-downtime updates come from the rolling update strategy plus readiness, not from the startup probe.
+  The startup probe only protects the Pod while it boots.
+- After a squash merge, compare content, not commit IDs.
+
+**Next step**
+- The expiry checker: design questions first (wording per date type, window, schedule), then code and tests.
