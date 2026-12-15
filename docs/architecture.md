@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-09
+Last updated: 2026-12-15
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
@@ -75,6 +75,26 @@ the board (the email).
 3. If there are any, it builds one email with separate "Best before" and "Expiration date" wording
    and sends it to the configured household address.
 4. It exits. Success or failure shows in the Job status and logs.
+
+#### Reminder rules (Planned; decided 2026-12-15)
+
+| Rule | Decision |
+|---|---|
+| Schedule | `0 7 * * *` with `timeZone: America/Toronto`: 07:00 every day, Toronto time, correct across daylight-saving changes |
+| "Today" | The Toronto calendar date, worked out by the script too (cluster nodes usually run on UTC, which is already "tomorrow" on Toronto evenings) |
+| Which items | Active items with `label_date` from today to today + 3, inclusive, **plus** every active item already past its date. A past item stays in every email until it is marked used or discarded (no cut-off) |
+| Empty day | No email. The checker always logs one summary line, for example `0 items due, no email sent`, so a quiet day can be told apart from a broken Job (`kubectl get cronjob`, `kubectl get jobs`, `kubectl logs`) until Alertmanager alerts on a failed run |
+
+Email wording per item (FreshTrack never says whether food is safe):
+
+| Date type | Due in 1–3 days | Due today | Already passed |
+|---|---|---|---|
+| Best before | "Best before date in N day(s)" | "Best before date is today" | "Best before date passed N day(s) ago. Check it before using." |
+| Expiration date | "Expiration date in N day(s)" | "Expiration date is today" | "Expiration date passed N day(s) ago. Follow the guidance on the label." |
+
+Why the two "passed" lines differ: in Canada a best before date is about quality, while an
+expiration date carries stronger meaning. FreshTrack points to the label and the manufacturer
+instead of giving food-safety advice itself.
 
 ## 5. Data model (one table; Built, PR #14, `api/schema.sql`)
 
@@ -318,6 +338,37 @@ Versions are chosen when each tool is introduced, after checking its official do
 | 1 | Does expiry-checker read the database directly, or ask the api? | **Decided (2026-10-09):** it asks the api. Only the api touches the database, so the "due within 3 days" rule lives in one place |
 | 2 | Ingress or Gateway API? | Decide at the networking stage after checking current docs (community ingress-nginx is retired) |
 | 3 | Trial email: Amazon SES sandbox or Gmail App Password? | Decide before the AWS trial |
-| 4 | Morning email time | Proposal: 07:00 America/Toronto |
-| 5 | Send an email on days with nothing due? | Proposal: no email. The Job still logs "0 items due" |
+| 4 | Morning email time | **Decided (2026-12-15):** 07:00 America/Toronto (`0 7 * * *`), see Flow B |
+| 5 | Send an email on days with nothing due? | **Decided (2026-12-15):** no email. The Job always logs a summary line such as "0 items due, no email sent". A daily "all clear" heartbeat was considered and rejected to avoid ignorable email; failed runs will be caught by Alertmanager later |
 | 6 | Label wording: "expiry" vs Canada's "expiration date" | **Decided (2026-10-09):** "Expiration date" (stored as `expiration`) |
+
+## 13. Future: multi-household (not in v1)
+
+**Status: Future.** Nothing in this section is planned for v1.0.0, and section 2 still lists
+multiple households and accounts as out of scope. It records how FreshTrack would grow if more
+households ever used it.
+
+**Why it is deferred (decided 2026-12-15):** v1 has one real user, Samson's household, and the
+goal of this release is a working, well-documented portfolio project. Building accounts for users
+who do not exist would add moving parts without a real need. A plan to wipe the database and add
+`user_id` now was considered and rejected for the same reason.
+
+### What would change
+
+| Area | Change |
+|---|---|
+| Data model | New `users` table (`id`, unique `email`, `display_name`, `reminders_enabled`, `created_at`, plus an identity-provider subject ID). `items.user_id` becomes NOT NULL with a foreign key to `users(id)` and an index; the active-list index becomes `(user_id, label_date, id)` |
+| api | One small `current_user_id()` function. Every items query is scoped to it; an item belonging to someone else returns 404, never its data. Adding login then changes only this function |
+| Login | Keycloak, self-hosted (OpenID Connect). No licence fee, but it needs its own database, memory and patching. Alternative: Amazon Cognito, fully managed and billed per user |
+| Reminders | One email per user, sent only to the owner of the items, only if `reminders_enabled` is true. The household address moves from config to the `users` table |
+| Schema changes | `api/schema.sql` uses `CREATE TABLE IF NOT EXISTS`, which never changes an existing table. Real data would need versioned migrations (Flyway, run by a Kubernetes Job before each deploy) instead of rebuilding the database |
+
+### Before inviting anyone outside the household
+
+- [ ] Migrations in place; from then on the database is never wiped.
+- [ ] Separate database users: a migrator (changes tables, used only by the migration Job) and an app user (reads and writes rows only).
+- [ ] Login working through `current_user_id()`.
+- [ ] Two-account isolation test: user A cannot see, change or get reminders for user B's items, even by guessing IDs.
+- [ ] Backup and restore tested on the real database.
+- [ ] Testers told what data is stored and what happens to it after the trial.
+- [ ] TLS and authentication at the edge (already required before any public exposure).
