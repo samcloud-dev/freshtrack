@@ -1,7 +1,7 @@
 from datetime import date
 
 import pytest
-from validation import validate_new_item, validate_status_change
+from validation import validate_new_item, validate_status_change, validate_today
 
 
 def good_item(**changes):
@@ -109,3 +109,19 @@ def test_status_change_accepts_closed_statuses(status):
 def test_status_change_rejects_others(status):
     _, errors = validate_status_change({"status": status})
     assert errors == {"status": "Must be one of: used, discarded."}
+
+
+def test_today_is_turned_into_a_date():
+    today, errors = validate_today("2026-12-15")
+    assert errors == {}
+    assert today == date(2026, 12, 15)
+
+
+def test_today_is_required():
+    _, errors = validate_today(None)
+    assert errors == {"today": "Required, as YYYY-MM-DD."}
+
+
+def test_today_must_be_a_real_date():
+    _, errors = validate_today("2026-13-45")
+    assert errors == {"today": "Not a real date. Use YYYY-MM-DD."}

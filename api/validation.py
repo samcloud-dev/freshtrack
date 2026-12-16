@@ -74,3 +74,13 @@ def validate_status_change(data):
     if errors:
         return None, errors
     return status, {}
+
+
+def validate_today(value):
+    """Check the ?today= date the expiry-checker sends (its Toronto date)."""
+    if not isinstance(value, str) or not value.strip():
+        return None, {"today": "Required, as YYYY-MM-DD."}
+    try:
+        return date.fromisoformat(value.strip()), {}
+    except ValueError:
+        return None, {"today": "Not a real date. Use YYYY-MM-DD."}

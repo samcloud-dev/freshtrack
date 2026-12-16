@@ -256,3 +256,29 @@ def test_edit_closed_item_is_409(client, monkeypatch):
     assert response.status_code == 409
     assert response.get_json()["error"] == "Item is closed and cannot be edited."
     assert response.get_json()["item"]["status"] == "used"
+
+
+def test_due_items_passes_today_to_database(client, monkeypatch):
+    received = {}
+
+    def fake_due(url, today):
+        received["today"] = today
+        return [row()]
+
+    monkeypatch.setattr(api_module.db, "list_due_items", fake_due)
+    response = client.get("/items/due?today=2026-12-15")
+    assert response.status_code == 200
+    assert response.get_json()["items"][0]["name"] == "Greek yogurt"
+    assert received["today"] == date(2026, 12, 15)
+
+
+def test_due_items_rejects_bad_today_without_touching_database(client, monkeypatch):
+    def must_not_run(url, today):
+        raise AssertionError("the database must not be called")
+
+    monkeypatch.setattr(api_module.db, "list_due_items", must_not_run)
+    response = client.get("/items/due?today=2026-13-45")
+    assert response.status_code == 400
+    assert response.get_json() == {
+        "errors": {"today": "Not a real date. Use YYYY-MM-DD."}
+    }
