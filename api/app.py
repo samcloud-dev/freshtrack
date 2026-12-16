@@ -76,7 +76,9 @@ def create_app():
     def due_items():
         # For expiry-checker: active items due by today + 3 days, past ones included.
         # The caller sends its own date (Toronto), so the api never guesses a time zone.
-        today, errors = validate_today(request.args.get("today"))
+        today, errors = validate_today(
+            request.args.get("today"), window_days=db.DUE_WITHIN_DAYS
+        )
         if errors:
             return jsonify(errors=errors), 400
         items = db.list_due_items(app.config["DATABASE_URL"], today)

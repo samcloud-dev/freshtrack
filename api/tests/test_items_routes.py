@@ -282,3 +282,14 @@ def test_due_items_rejects_bad_today_without_touching_database(client, monkeypat
     assert response.get_json() == {
         "errors": {"today": "Not a real date. Use YYYY-MM-DD."}
     }
+
+
+def test_due_items_rejects_date_too_late_for_the_window(client, monkeypatch):
+    # 9999-12-31 + 3 days does not exist in Python: must be a 400, never a 500.
+    def must_not_run(url, today):
+        raise AssertionError("the database must not be called")
+
+    monkeypatch.setattr(api_module.db, "list_due_items", must_not_run)
+    response = client.get("/items/due?today=9999-12-31")
+    assert response.status_code == 400
+    assert response.get_json() == {"errors": {"today": "Too far in the future."}}

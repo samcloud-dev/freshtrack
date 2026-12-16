@@ -5,7 +5,12 @@ field name -> plain-language message; an empty dict means the input is valid.
 The database repeats the same rules (schema.sql), so bad data cannot slip in another way.
 """
 
-from datetime import date
+import re
+from datetime import date, timedelta
+
+# Exactly YYYY-MM-DD with ASCII digits. date.fromisoformat() alone also accepts
+# other ISO forms such as 20261215 and 2026-W51-2, which are not our contract.
+ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 LOCATIONS = ("fridge", "freezer", "cupboard")
 DATE_TYPES = ("best_before", "expiration")
@@ -76,11 +81,20 @@ def validate_status_change(data):
     return status, {}
 
 
-def validate_today(value):
-    """Check the ?today= date the expiry-checker sends (its Toronto date)."""
-    if not isinstance(value, str) or not value.strip():
+def validate_today(value, window_days):
+    """Check the ?today= date the expiry-checker sends (its Toronto date).
+
+    window_days is how far ahead the caller will look. Python dates end on
+    9999-12-31, so today + window_days must still be a valid date.
+    """
+    if not isinstance(value, str) or not value:
         return None, {"today": "Required, as YYYY-MM-DD."}
+    if not ISO_DATE.fullmatch(value):
+        return None, {"today": "Use the format YYYY-MM-DD."}
     try:
-        return date.fromisoformat(value.strip()), {}
+        today = date.fromisoformat(value)
     except ValueError:
         return None, {"today": "Not a real date. Use YYYY-MM-DD."}
+    if today > date.max - timedelta(days=window_days):
+        return None, {"today": "Too far in the future."}
+    return today, {}
