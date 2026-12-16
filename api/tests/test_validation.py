@@ -1,7 +1,7 @@
 from datetime import date
 
 import pytest
-from validation import validate_new_item, validate_status_change
+from validation import validate_new_item, validate_status_change, validate_today
 
 
 def good_item(**changes):
@@ -109,3 +109,43 @@ def test_status_change_accepts_closed_statuses(status):
 def test_status_change_rejects_others(status):
     _, errors = validate_status_change({"status": status})
     assert errors == {"status": "Must be one of: used, discarded."}
+
+
+def test_today_is_turned_into_a_date():
+    today, errors = validate_today("2026-12-15", window_days=3)
+    assert errors == {}
+    assert today == date(2026, 12, 15)
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_today_is_required(value):
+    _, errors = validate_today(value, window_days=3)
+    assert errors == {"today": "Required, as YYYY-MM-DD."}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "20261215",  # compact ISO form: fromisoformat() accepts it, our contract does not
+        "2026-W51-2",  # ISO week date: same
+        "2026-1-5",  # month and day must be two digits
+        " 2026-12-15",  # no surrounding spaces
+        "2026-12-15T00:00",  # a date, not a date and time
+    ],
+)
+def test_today_must_be_yyyy_mm_dd(value):
+    _, errors = validate_today(value, window_days=3)
+    assert errors == {"today": "Use the format YYYY-MM-DD."}
+
+
+def test_today_must_be_a_real_date():
+    _, errors = validate_today("2026-13-45", window_days=3)
+    assert errors == {"today": "Not a real date. Use YYYY-MM-DD."}
+
+
+def test_today_leaves_room_for_the_whole_window():
+    # Python dates end on 9999-12-31, so today + 3 days must still fit.
+    _, errors = validate_today("9999-12-28", window_days=3)
+    assert errors == {}
+    _, errors = validate_today("9999-12-29", window_days=3)
+    assert errors == {"today": "Too far in the future."}

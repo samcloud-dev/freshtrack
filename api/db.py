@@ -4,6 +4,7 @@ Values are always passed as query parameters (%s), never pasted into the SQL tex
 so a food name can never change what a query does (no SQL injection).
 """
 
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -13,6 +14,9 @@ SCHEMA_FILE = Path(__file__).resolve().parent / "schema.sql"
 
 # Short, so a missing database gives a quick "not ready" instead of a hang.
 CONNECT_TIMEOUT_SECONDS = 2
+
+# Reminder window: due today up to this many days ahead (past items always count).
+DUE_WITHIN_DAYS = 3
 
 COLUMNS = (
     "id, name, quantity, location, label_date, date_type, status, created_at, closed_at"
@@ -54,6 +58,20 @@ def list_active_items(database_url):
             WHERE status = 'active'
             ORDER BY label_date, id
             """  # nosec B608 - COLUMNS is a fixed constant
+        ).fetchall()
+
+
+def list_due_items(database_url, today, days=DUE_WITHIN_DAYS):
+    """Active items dated up to today + days, past ones included, soonest first."""
+    last_day = today + timedelta(days=days)
+    with connect(database_url) as conn:
+        return conn.execute(
+            f"""
+            SELECT {COLUMNS} FROM items
+            WHERE status = 'active' AND label_date <= %s
+            ORDER BY label_date, id
+            """,  # nosec B608 - COLUMNS is a fixed constant; values are parameters
+            (last_day,),
         ).fetchall()
 
 

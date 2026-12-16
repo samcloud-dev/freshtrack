@@ -174,3 +174,20 @@ def test_closed_list_is_most_recent_first_and_excludes_active(url):
         ("bread", "discarded"),
         ("milk", "used"),
     ]
+
+
+def test_due_items_window_and_order(url):
+    db.ensure_schema(url)
+    today = date(2026, 12, 15)
+    db.create_item(url, new_item("plus4", date(2026, 12, 19)))
+    db.create_item(url, new_item("plus3", date(2026, 12, 18)))
+    db.create_item(url, new_item("today", date(2026, 12, 15)))
+    db.create_item(url, new_item("minus2", date(2026, 12, 13)))
+    db.create_item(url, new_item("old", date(2025, 12, 1)))
+    used = db.create_item(url, new_item("used", date(2026, 12, 14)))
+    db.close_item(url, used["id"], "used")
+
+    names = [i["name"] for i in db.list_due_items(url, today)]
+
+    # Soonest date first; past items never drop out; today + 3 is the last day.
+    assert names == ["old", "minus2", "today", "plus3"]

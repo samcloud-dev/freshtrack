@@ -6,7 +6,7 @@ import os
 import db
 import psycopg
 from flask import Flask, jsonify, request
-from validation import validate_new_item, validate_status_change
+from validation import validate_new_item, validate_status_change, validate_today
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +70,18 @@ def create_app():
             items = db.list_closed_items(app.config["DATABASE_URL"])
         else:
             return jsonify(errors={"status": "Must be one of: active, closed."}), 400
+        return jsonify(items=[item_to_json(i) for i in items]), 200
+
+    @app.get("/items/due")
+    def due_items():
+        # For expiry-checker: active items due by today + 3 days, past ones included.
+        # The caller sends its own date (Toronto), so the api never guesses a time zone.
+        today, errors = validate_today(
+            request.args.get("today"), window_days=db.DUE_WITHIN_DAYS
+        )
+        if errors:
+            return jsonify(errors=errors), 400
+        items = db.list_due_items(app.config["DATABASE_URL"], today)
         return jsonify(items=[item_to_json(i) for i in items]), 200
 
     @app.get("/items/<int:item_id>")
