@@ -1506,26 +1506,36 @@ automatically stopped broken or messy code from reaching `main`.
   - `checks` runs only if `api == 'true'`; `web-checks` only if `web == 'true'`.
   - `ship` / `ship-web` unchanged: they are skipped when the checks job they need is skipped.
   - `manifest-checks` still runs every time: `ship` and `ship-web` need it, and a skipped need would skip them too.
+  - After review: new job `repo-scan` runs the whole-repo Trivy scan (`fs --scanners vuln,secret`) on every push and PR.
+    The step moved out of `checks` unchanged (same image digest and flags). `ship` and `ship-web` now also need `repo-scan`.
 - `docs/architecture.md`: CI section and honest limits updated.
 
 **Verification**
 - Local, offline: the detection logic tested with fake file lists (docs-only → all false; `api/app.py` → api only;
   `web/` + `deploy/k8s/` → web only; `expiry-checker/` → checker only; `.github/workflows/ci.yml` → all true;
   empty → all true; `webby/x` → all false).
-- YAML loads with the same 6 jobs; no `manifests-only` left in `ci.yml`.
-- Not checked: `actionlint` (not installed); a real GitHub run. Pending: PR run log shows
-  `api=true web=true expiry-checker=true`; after the merge, a docs-only PR shows `checks` and `web-checks` skipped.
+- YAML loads; 6 jobs, then 7 after the review fix; no `manifests-only` left in `ci.yml`;
+  `trivy fs` appears once, in `repo-scan`.
+- GitHub, reported by Perry's review of PR #49 at `de74f67`: a docs-only branch push skipped both image jobs and passed
+  manifest validation; the PR run ran both image jobs because `ci.yml` changed.
+- GitHub, after the review fix (`5907c99`): run `50201371823` green (my check of the run page).
+- Not checked: `actionlint` (not installed). Pending, after the merge: a docs-only PR skips `checks` and `web-checks`
+  and runs `repo-scan`; a web-only PR runs `repo-scan` and `web-checks` but not `checks`.
 
 **Troubleshooting**
-- None yet.
+- Perry's review blocked the merge: the whole-repo Trivy scan (packages and secrets) was a step inside `checks`, the api job.
+  Once `checks` ran only for `api/` changes, web-, checker- and docs-only changes lost the repo scan, so a secret pasted
+  into a doc would pass CI. Fix: give the scan its own always-running job and make both ship jobs wait for it.
 
 **Lesson**
 - A green pipeline only proves what it ran: check which jobs ran, not just the colour.
 - In GitHub Actions a job is skipped when a job it `needs` is skipped, so filtering one job can silently stop another.
 - A skipped job counts as "Success" for required checks, so when unsure the pipeline must run everything.
 - The trailing `/` in `^web/` stops a lookalike folder like `webby/` from matching.
+- Before filtering a job, list every step inside it: a job can hold checks that protect more than its own folder.
+- A second reviewer reads the change for what it removes, not only for what it adds.
 
 **Next step**
-- Verify on GitHub (PR run, then a docs-only PR after the merge).
+- Verify on GitHub (Verify on GitHub after the merge: a docs-only PR and a web-only PR).
 - Next PR: a small `checker-checks` job (Ruff + pytest) that reads `expiry-checker == 'true'`.
 - Then: one fake-data email sent to Mailpit locally.
