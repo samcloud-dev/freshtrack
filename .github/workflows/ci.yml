@@ -1,4 +1,5 @@
 # FreshTrack CI: validate manifests on every run; each image job runs only when its own folder changes.
+#   repo-scan  - every run: Trivy scan of the whole repo for vulnerable packages and secrets
 #   checks     - api: lint, test (real PostgreSQL), scan code, build, prove /health, scan image
 #   web-checks - web: lint, test, scan code, build, prove /health, scan image
 #   ship       - main only: push the exact scanned api image to Docker Hub, tagged with the git SHA
@@ -84,6 +85,23 @@ jobs:
           tar -xzf kubeconform-linux-amd64.tar.gz kubeconform
           ./kubeconform -strict -summary -kubernetes-version 1.36.4 "$GITHUB_WORKSPACE/deploy/k8s/"
 
+  # Whole-repo scan: vulnerable packages and secrets in every folder (Trivy, pinned by digest).
+  # Runs on every push and PR, whatever changed, so docs, CI and checker changes are scanned too.
+  repo-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan packages and secrets (Trivy)
+        run: >-
+          docker run --rm -v "$PWD:/src:ro"
+          ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+          fs --scanners vuln,secret --exit-code 1 /src
+
   checks:
     needs: changes
     if: needs.changes.outputs.api == 'true'
@@ -132,15 +150,10 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/freshtrack_test
         run: pytest -v
 
-      # SCAN CODE: risky Python (bandit; tests use assert on purpose),
-      # then vulnerable packages and secrets in the whole repo, api and web (Trivy, pinned by digest).
+      # SCAN CODE: risky Python (bandit; tests use assert on purpose).
+      # The whole-repo Trivy scan is its own job, "repo-scan".
       - name: Scan our code (bandit)
         run: bandit -r api/ -x api/tests
-      - name: Scan packages and secrets (Trivy)
-        run: >-
-          docker run --rm -v "$PWD:/src:ro"
-          ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
-          fs --scanners vuln,secret --exit-code 1 /src
 
       # BUILD: tagged with the commit SHA, so every image traces back to its code.
       - name: Build the api image
@@ -265,7 +278,7 @@ jobs:
 
   # SHIP: push the exact scanned image to Docker Hub. Only on a push to main.
   ship:
-    needs: [checks, manifest-checks]
+    needs: [checks, manifest-checks, repo-scan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -301,7 +314,7 @@ jobs:
 
   # SHIP WEB: push the exact scanned web image to Docker Hub. Only on a push to main.
   ship-web:
-    needs: [web-checks, manifest-checks]
+    needs: [web-checks, manifest-checks, repo-scan]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -198,28 +198,31 @@ cook, taste, get QC release, dispatch. Each stage is a gate; a failure stops eve
 | 5 | SHIP | Dispatch | Push to Docker Hub tagged with the git SHA, **only on `main`** | Nothing new: it only releases what passed every gate. A token in the `main`-only environment `dockerhub` | **Built** for the api (PR #10) and web (job `ship-web`, PR #30) |
 
 ```
-Built today (.github/workflows/ci.yml, six jobs):
+Built today (.github/workflows/ci.yml, seven jobs):
 
 job "manifest-checks" (every push and PR):
   download kubeconform v0.8.0 (HTTPS only) → check its SHA-256
   → kubeconform -strict, Kubernetes 1.36.4, every file in deploy/k8s/
 
+job "repo-scan" (every push and PR, whatever changed):
+  Trivy fs (pinned by digest): vulnerable packages and secrets in the whole repo → fail on findings
+
 job "changes" (every push and PR):
   list the changed files → one answer per folder: api, web, expiry-checker (true / false)
   run everything when unsure: comparison unavailable (e.g. a new branch) or .github/workflows/ changed
   api=false → "checks" and "ship" are skipped; web=false → "web-checks" and "ship-web" are skipped
-  docs-only changes (docs/, README.md, .gitignore) run only "changes" and "manifest-checks"
+  docs-only changes (docs/, README.md, .gitignore) run only "changes", "manifest-checks" and "repo-scan"
   expiry-checker is detected but no job reads it yet (planned: "checker-checks")
 
 job "checks" (needs: changes):
-push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit → Trivy fs
+push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit
   → build api image (tag = commit SHA) → start it, call /health
   → docker save → Trivy image: full report → Trivy image: gate
   → (main only) hand image.tar to the ship job as an artifact (kept 1 day)
   → show container logs (always)
                           (a failed step stops the steps after it)
 
-job "ship" (push to main only, needs: checks + manifest-checks, environment: dockerhub):
+job "ship" (push to main only, needs: checks + manifest-checks + repo-scan, environment: dockerhub):
   download image.tar → docker load → tag samayohub/freshtrack-api:<commit SHA>
   → docker login (token via stdin) → docker push → docker logout (always)
 
@@ -230,7 +233,7 @@ job "web-checks" (needs: changes; runs alongside "checks", no secrets, no databa
   → (main only) hand web-image.tar to the ship-web job as an artifact (kept 1 day)
   → show container logs (always)
 
-job "ship-web" (push to main only, needs: web-checks + manifest-checks, environment: dockerhub):
+job "ship-web" (push to main only, needs: web-checks + manifest-checks + repo-scan, environment: dockerhub):
   download web-image.tar → docker load → tag samayohub/freshtrack-web:<commit SHA>
   → docker login (token via stdin) → docker push → docker logout (always)
 SonarCloud runs alongside through Automatic Analysis (its GitHub app, not ci.yml).
@@ -240,10 +243,13 @@ Its quality gate must pass before merge.
 **What the pipeline does not cover yet (honest limits)**
 - Per-folder change detection (branch `ci/per-folder-path-filters`, 2026-12-17): each image job runs only when its own
   folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
-  Verified on GitHub: pending (needs a docs-only or single-app PR after the merge).
+  Verified on GitHub: pending. A docs-only run must skip both image jobs and run "repo-scan";
+  a web-only run must run "repo-scan" and "web-checks", but not "checks".
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
-- `manifest-checks` still runs on every push: `ship` and `ship-web` need it, and a skipped need would skip them too.
+- `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.
+- The whole-repo Trivy scan used to be a step inside the api job. Per-folder filtering would have skipped it for web,
+  checker and docs changes, so it became its own always-running job (found in review of PR #49).
 - GitHub reports a job skipped by its `if:` as "Success", even when it is a required check
   ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
   That is why `changes` runs everything when unsure, and why a typo in an output name (always "skipped") must be caught
