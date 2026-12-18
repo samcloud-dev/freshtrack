@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-15
+Last updated: 2026-12-17
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
@@ -205,9 +205,11 @@ job "manifest-checks" (every push and PR):
   → kubeconform -strict, Kubernetes 1.36.4, every file in deploy/k8s/
 
 job "changes" (every push and PR):
-  list the changed files → manifests-only=true if every one is under deploy/k8s/
-  (if the comparison is unavailable, e.g. a new branch: false, so everything runs)
-  manifests-only=true → "checks", "web-checks", "ship", "ship-web" are skipped
+  list the changed files → one answer per folder: api, web, expiry-checker (true / false)
+  run everything when unsure: comparison unavailable (e.g. a new branch) or .github/workflows/ changed
+  api=false → "checks" and "ship" are skipped; web=false → "web-checks" and "ship-web" are skipped
+  docs-only changes (docs/, README.md, .gitignore) run only "changes" and "manifest-checks"
+  expiry-checker is detected but no job reads it yet (planned: "checker-checks")
 
 job "checks" (needs: changes):
 push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit → Trivy fs
@@ -236,13 +238,16 @@ Its quality gate must pass before merge.
 ```
 
 **What the pipeline does not cover yet (honest limits)**
-- Manifest-only changes skip the image jobs (PR #38). Any other change, including docs-only or CI-only, still runs them,
-  so `ship` and `ship-web` publish new api and web images on `main` (same app code, new digests). Decided (2026-11-24): keep
-  one workflow with explicit jobs while there are two apps, because it is easiest to read and explain; move to a reusable
-  workflow with per-folder change detection when the expiry-checker becomes the third image.
+- Per-folder change detection (branch `ci/per-folder-path-filters`, 2026-12-17): each image job runs only when its own
+  folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
+  Verified on GitHub: pending (needs a docs-only or single-app PR after the merge).
+  This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
+  still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
+- `manifest-checks` still runs on every push: `ship` and `ship-web` need it, and a skipped need would skip them too.
 - GitHub reports a job skipped by its `if:` as "Success", even when it is a required check
   ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
-  That is why `changes` skips the image jobs only when every changed file is a manifest, and runs everything when unsure.
+  That is why `changes` runs everything when unsure, and why a typo in an output name (always "skipped") must be caught
+  by reading the "Detect which parts changed" log on the first run.
 - The same Trivy image pin appears five times in `ci.yml`; an upgrade must change all five.
 - Fixable vulnerabilities, decided 2026-12-09 (Entry 22), in four layers:
   1. Each build runs `apt-get upgrade`, so every Debian fix published so far is in the image (**Built**, replacing the

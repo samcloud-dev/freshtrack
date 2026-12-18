@@ -1,4 +1,4 @@
-# FreshTrack CI: validate manifests on every run; skip image jobs for manifest-only changes.
+# FreshTrack CI: validate manifests on every run; each image job runs only when its own folder changes.
 #   checks     - api: lint, test (real PostgreSQL), scan code, build, prove /health, scan image
 #   web-checks - web: lint, test, scan code, build, prove /health, scan image
 #   ship       - main only: push the exact scanned api image to Docker Hub, tagged with the git SHA
@@ -25,7 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      manifests-only: ${{ steps.paths.outputs.manifests-only }}
+      api: ${{ steps.paths.outputs.api }}
+      web: ${{ steps.paths.outputs.web }}
+      expiry-checker: ${{ steps.paths.outputs.expiry-checker }}
     steps:
       - name: Get the code and history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +35,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Detect manifest-only changes
+      - name: Detect which parts changed
         id: paths
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
@@ -46,13 +48,21 @@ jobs:
             range="$PUSH_BEFORE..$GITHUB_SHA"
           fi
 
-          # If the comparison is unavailable (for example, a new branch), run image CI.
-          if paths=$(git diff --name-only --no-renames "$range" --) &&
-             [[ -n "$paths" ]] && ! grep -qv '^deploy/k8s/' <<< "$paths"; then
-            echo 'manifests-only=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'manifests-only=false' >> "$GITHUB_OUTPUT"
+          run_all=false
+          if ! paths=$(git diff --name-only --no-renames "$range" --) || [[ -z "$paths" ]]; then
+            run_all=true   # comparison unavailable (for example, a new branch)
+          elif grep -q '^\.github/workflows/' <<< "$paths"; then
+            run_all=true   # a pipeline change must be tested on every job
           fi
+
+          # One answer per folder: true if a file in it changed (or run_all).
+          for part in api web expiry-checker; do
+            if [[ "$run_all" == true ]] || grep -q "^$part/" <<< "$paths"; then
+              echo "$part=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$part=false" >> "$GITHUB_OUTPUT"
+            fi
+          done
 
   manifest-checks:
     runs-on: ubuntu-24.04
@@ -76,7 +86,7 @@ jobs:
 
   checks:
     needs: changes
-    if: needs.changes.outputs.manifests-only != 'true'
+    if: needs.changes.outputs.api == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Throwaway PostgreSQL for the integration tests, same image as the cluster.
@@ -179,7 +189,7 @@ jobs:
   # web: same QC as the api, except ship. No database, no secrets: the tests use a fake api.
   web-checks:
     needs: changes
-    if: needs.changes.outputs.manifests-only != 'true'
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
