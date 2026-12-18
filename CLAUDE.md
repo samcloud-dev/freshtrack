@@ -55,7 +55,7 @@ Cloud infrastructure	Terraform (my separate repo terraform-aws-platform, region 
 Server configuration	Ansible (new to me; teach from zero)	cloud-init
 Packaging	Helm	Kustomize
 GitOps	Argo CD	Flux
-Secrets	OpenBao or Vault + External Secrets Operator + Reloader	Sealed Secrets, SOPS
+Secrets	AWS Parameter Store (SecureString + KMS) + External Secrets Operator + Reloader	OpenBao/Vault (learning on Minikube after v1.0.0), Sealed Secrets, SOPS
 Monitoring	Prometheus, Grafana, Loki (with Grafana Alloy), Alertmanager	VictoriaMetrics
 
 Before choosing a version of any tool, check its current official docs. Some projects change status (for example, community ingress-nginx is retired). Tell me what you checked.

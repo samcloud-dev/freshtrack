@@ -178,9 +178,12 @@ Every container has CPU, memory and ephemeral-storage requests and limits. Every
   it is added on purpose.
 - The landing page never mentions the morning email until reminders exist, and its date wording describes
   dates only (it never says whether food is safe to eat).
-- Secrets live in OpenBao/Vault and are synced into Kubernetes by External Secrets
-  Operator. Reloader restarts Pods when a secret changes. Secrets are never baked
-  into images and never committed.
+- Secrets live in AWS Systems Manager Parameter Store (SecureString, encrypted with KMS) and are synced into
+  Kubernetes by External Secrets Operator, which copies the stored value on each `refreshInterval` (it syncs; it does
+  not rotate). Reloader restarts Pods when the Kubernetes Secret changes. The parameters and any customer-managed
+  KMS key will be managed outside the disposable k3s stack, so the secrets remain readable after `terraform destroy`.
+  Secrets are never baked into images and never committed.
+  Decided 2026-12-17 (Entry 26). OpenBao on Minikube follows after v1.0.0 as a learning comparison.
 - Hardened images: pinned base image digest, hash-locked dependencies, non-root user, small image.
 - NetworkPolicies limit who can talk to whom.
 
@@ -243,8 +246,8 @@ Its quality gate must pass before merge.
 **What the pipeline does not cover yet (honest limits)**
 - Per-folder change detection (branch `ci/per-folder-path-filters`, 2026-12-17): each image job runs only when its own
   folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
-  Verified on GitHub: pending. A docs-only run must skip both image jobs and run "repo-scan";
-  a web-only run must run "repo-scan" and "web-checks", but not "checks".
+  Verified on GitHub: docs-only PR run 50206838775 skipped both image jobs and ran "repo-scan".
+  Pending: a web-only run must run "repo-scan" and "web-checks", but not "checks".
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
 - `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.
@@ -337,7 +340,7 @@ Alertmanager (alerts). A first useful alert: "the morning reminder Job failed."
 | Server configuration | Ansible | cloud-init |
 | Packaging | Helm | Kustomize |
 | GitOps | Argo CD | Flux |
-| Secrets | OpenBao/Vault + External Secrets Operator + Reloader | Sealed Secrets, SOPS |
+| Secrets | AWS Parameter Store + KMS + External Secrets Operator + Reloader | OpenBao/Vault, Sealed Secrets, SOPS |
 | Monitoring | Prometheus, Grafana, Loki, Alloy, Alertmanager | VictoriaMetrics |
 
 Versions are chosen when each tool is introduced, after checking its official docs.
