@@ -2,6 +2,7 @@
 #   repo-scan  - every run: Trivy scan of the whole repo for vulnerable packages and secrets
 #   checks     - api: lint, test (real PostgreSQL), scan code, build, prove /health, scan image
 #   web-checks - web: lint, test, scan code, build, prove /health, scan image
+#   checker-checks - expiry-checker: lint, test (no image yet)
 #   ship       - main only: push the exact scanned api image to Docker Hub, tagged with the git SHA
 #   ship-web   - main only: push the exact scanned web image to Docker Hub, tagged with the git SHA
 # A failed step skips the steps after it. Details: docs/architecture.md, section 9.
@@ -275,6 +276,35 @@ jobs:
       - name: Show web container logs
         if: always()
         run: docker logs ft-web
+
+  # expiry-checker: lint and tests only. No image yet, so nothing to build, scan or ship.
+  checker-checks:
+    needs: changes
+    if: needs.changes.outputs.expiry-checker == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install checker tools (locked)
+        run: "pip install --only-binary :all: --require-hashes -r expiry-checker/requirements-dev.txt"
+
+      - name: Lint (checker)
+        run: ruff check expiry-checker/
+      - name: Format check (expiry-checker)
+        run: ruff format --check expiry-checker/
+
+      - name: Tests (expiry-checker)
+        working-directory: expiry-checker
+        run: pytest -v
 
   # SHIP: push the exact scanned image to Docker Hub. Only on a push to main.
   ship:
