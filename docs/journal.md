@@ -1551,7 +1551,9 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Decision**
 - v1.0.0: AWS Systems Manager Parameter Store (SecureString) + KMS → External Secrets Operator → Kubernetes Secret
-  → Reloader. Standard parameters cost nothing, and the secrets survive `terraform destroy`.
+  → Reloader. Standard parameters cost nothing. The parameters and any customer-managed KMS key will be managed
+  outside the disposable k3s stack, so the secrets remain readable after `terraform destroy`. Parameter Store alone
+  does not guarantee that: a parameter created inside the k3s stack would be destroyed with it.
 - ESO + Reloader move into v1.0.0 (changes the 2026-12-12 plan in Entry 23).
 - OpenBao on Minikube after v1.0.0, as a learning comparison: only the ESO `SecretStore` provider changes.
 - Still open: the AWS-managed `aws/ssm` key (free) or a customer-managed KMS key (about $1/month, 7–30 day deletion wait).
@@ -1566,14 +1568,21 @@ automatically stopped broken or messy code from reaching `main`.
 - Not checked: the cost figures above against the current AWS pricing pages.
 
 **Troubleshooting**
-- None.
+- Perry's review of PR #50 corrected two statements: "secrets survive destroy" is only true if the parameters (and
+  any customer-managed key) live outside the k3s stack; and ESO polling was wrongly called rotation.
+- Perry also noted that `AmazonSSMManagedInstanceCore` already allows `ssm:GetParameter` and `ssm:GetParameters`
+  on `*` (AWS managed policy reference; reported by Perry, not yet checked by me). A narrower allow added to the
+  node role would not remove that access.
 
 **Lesson**
-- Rotation is ESO polling (`refreshInterval`); Parameter Store has no built-in rotation.
+- ESO syncs, it does not rotate. Rotating a database password means changing it in PostgreSQL and updating the
+  stored parameter; ESO copies the new value into Kubernetes on its next `refreshInterval`, and Reloader restarts
+  the Pods so they read it. Parameter Store has no built-in rotation.
 - Reloader watches Kubernetes Secrets only, never the external store.
 - Record a decision in every repo that depends on it, or the docs drift apart.
 
 **Next step**
-- Terraform repo: check what `AmazonSSMManagedInstanceCore` already allows, scope SSM reads to `/freshtrack/*`,
-  check whether `kms:Decrypt` is needed, and the IMDS hop limit (`ec2.tf:62`) so ESO Pods can use the instance role.
+- Terraform repo: keep ESO's AWS permissions separate from the node role instead of opening the node's credentials
+  to Pods (no IMDS hop-limit change for ESO). How ESO gets its own scoped credentials on k3s is an open decision.
+  Create the parameters (and any customer-managed key) outside the disposable k3s stack.
   Handoff: vault `08-Agents/Handoffs/2026-12-17-freshtrack-checker-ci-secrets-claude.md`.

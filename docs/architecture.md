@@ -179,8 +179,10 @@ Every container has CPU, memory and ephemeral-storage requests and limits. Every
 - The landing page never mentions the morning email until reminders exist, and its date wording describes
   dates only (it never says whether food is safe to eat).
 - Secrets live in AWS Systems Manager Parameter Store (SecureString, encrypted with KMS) and are synced into
-  Kubernetes by External Secrets Operator, which polls on a `refreshInterval`. Reloader restarts Pods when the
-  Kubernetes Secret changes. Secrets survive `terraform destroy`, are never baked into images and never committed.
+  Kubernetes by External Secrets Operator, which copies the stored value on each `refreshInterval` (it syncs; it does
+  not rotate). Reloader restarts Pods when the Kubernetes Secret changes. The parameters and any customer-managed
+  KMS key will be managed outside the disposable k3s stack, so the secrets remain readable after `terraform destroy`.
+  Secrets are never baked into images and never committed.
   Decided 2026-12-17 (Entry 26). OpenBao on Minikube follows after v1.0.0 as a learning comparison.
 - Hardened images: pinned base image digest, hash-locked dependencies, non-root user, small image.
 - NetworkPolicies limit who can talk to whom.
