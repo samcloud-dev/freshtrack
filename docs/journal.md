@@ -1440,3 +1440,43 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Next step**
 - The expiry checker: design questions first (wording per date type, window, schedule), then code and tests.
+
+---
+
+## Entry 24 — 2026-12-17 — expiry-checker: the first test checks the Toronto date
+
+**Problem**
+- The checker must send the api the household's calendar date (`GET /items/due?today=YYYY-MM-DD`).
+  The CronJob's clock runs in UTC. Between 19:00 and midnight Toronto time (winter), the UTC date is already tomorrow.
+- If the checker used the UTC date, the window would move a day: an item due today would be treated as already past
+  its date, and an item four days out would show up a day early.
+
+**Decision**
+- The checker converts the time; the api never does (`api/app.py:78`). The api owns the due-window rule
+  and already tests it (`api/tests/test_db_integration.py:179`), so the checker test does not repeat it.
+- Test first, with a fake api and a frozen clock passed into `run()` (dependency injection), so the test needs no network,
+  database or real clock.
+- Email, the real api client, the CronJob and requirements files are later steps.
+
+**Implementation**
+- Branch `test/checker-toronto-date`.
+- `expiry-checker/tests/conftest.py`: `FakeApi` writes down every date the checker asks for.
+- `expiry-checker/tests/test_checker.py`: at 02:00 UTC on 2026-12-16, the checker must ask for 2026-12-15.
+- `expiry-checker/checker.py`: `run(api, now, tz)` converts `now` with `zoneinfo` and passes the date to `api.due_items()`.
+
+**Verification** (local, using web's virtual environment; no CI job runs these tests yet)
+- Before `checker.py` existed: `ERROR ... ModuleNotFoundError: No module named 'checker'` (the test never ran).
+- With `checker.py`: `1 passed`. `ruff check` and `ruff format --check` passed.
+- Drill: changed the line to `today = now.date()` (the UTC date) → `FAILED`,
+  `assert [date(2026, 12, 16)] == [date(2026, 12, 15)]`. Restored the line → `1 passed`.
+
+**Troubleshooting**
+- Ruff flagged `UP017`: use `datetime.UTC` instead of `timezone.utc` (same value, shorter name since Python 3.11).
+
+**Lesson**
+- ERROR means pytest could not load the test; FAILED means the test ran and an assert was false.
+- A test is only useful if it fails when the code is wrong: break it on purpose once to prove that.
+- Put the exact value in a test result ("asked for 2026-12-16"), not just "the wrong time zone".
+
+**Next step**
+- One fake-data email sent to Mailpit locally. Scheduling and AWS later.
