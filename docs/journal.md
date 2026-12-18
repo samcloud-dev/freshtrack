@@ -1480,3 +1480,52 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Next step**
 - One fake-data email sent to Mailpit locally. Scheduling and AWS later.
+
+---
+
+## Entry 25 — 2026-12-17 — CI: each image job runs only when its own folder changes
+
+**Problem**
+- The `changes` job only knew one rule: skip the image jobs when every changed file is under `deploy/k8s/` (PR #38).
+  Any other change ran api and web in full, including docs-only and checker-only changes.
+- On `main`, that meant `ship` and `ship-web` pushed new api and web images with new tags even when their code had not changed.
+- The checker PR (`test/checker-toronto-date`) showed the gap: CI would be green, but no job tested `expiry-checker/`.
+
+**Decision**
+- Per-folder change detection, moved before v1.0.0 (changes Entry 23 and the 2026-11-24 note in architecture.md).
+- Still one workflow with explicit jobs, not a reusable workflow: easier to read and explain. A reusable workflow stays a later option.
+- Own `git diff` + `grep` in bash, not a third-party action such as `dorny/paths-filter`: no extra action to pin and verify.
+- Docs-only changes (docs/, README.md, .gitignore) run no image jobs. The journal stays tracked in Git: it is evidence,
+  and `.gitignore` does not untrack a file Git already has.
+- README is updated at milestones, not after every change.
+
+**Implementation**
+- Branch `ci/per-folder-path-filters`, `.github/workflows/ci.yml`:
+  - `changes` outputs `api`, `web` and `expiry-checker` (true/false) instead of `manifests-only`.
+  - Everything runs when unsure: comparison unavailable (new branch) or a change under `.github/workflows/`.
+  - `checks` runs only if `api == 'true'`; `web-checks` only if `web == 'true'`.
+  - `ship` / `ship-web` unchanged: they are skipped when the checks job they need is skipped.
+  - `manifest-checks` still runs every time: `ship` and `ship-web` need it, and a skipped need would skip them too.
+- `docs/architecture.md`: CI section and honest limits updated.
+
+**Verification**
+- Local, offline: the detection logic tested with fake file lists (docs-only → all false; `api/app.py` → api only;
+  `web/` + `deploy/k8s/` → web only; `expiry-checker/` → checker only; `.github/workflows/ci.yml` → all true;
+  empty → all true; `webby/x` → all false).
+- YAML loads with the same 6 jobs; no `manifests-only` left in `ci.yml`.
+- Not checked: `actionlint` (not installed); a real GitHub run. Pending: PR run log shows
+  `api=true web=true expiry-checker=true`; after the merge, a docs-only PR shows `checks` and `web-checks` skipped.
+
+**Troubleshooting**
+- None yet.
+
+**Lesson**
+- A green pipeline only proves what it ran: check which jobs ran, not just the colour.
+- In GitHub Actions a job is skipped when a job it `needs` is skipped, so filtering one job can silently stop another.
+- A skipped job counts as "Success" for required checks, so when unsure the pipeline must run everything.
+- The trailing `/` in `^web/` stops a lookalike folder like `webby/` from matching.
+
+**Next step**
+- Verify on GitHub (PR run, then a docs-only PR after the merge).
+- Next PR: a small `checker-checks` job (Ruff + pytest) that reads `expiry-checker == 'true'`.
+- Then: one fake-data email sent to Mailpit locally.
