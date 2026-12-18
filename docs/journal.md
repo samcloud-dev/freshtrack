@@ -1536,6 +1536,42 @@ automatically stopped broken or messy code from reaching `main`.
 - A second reviewer reads the change for what it removes, not only for what it adds.
 
 **Next step**
-- Verify on GitHub (Verify on GitHub after the merge: a docs-only PR and a web-only PR).
+- Verify on GitHub after the merge: a docs-only PR and a web-only PR.
 - Next PR: a small `checker-checks` job (Ruff + pytest) that reads `expiry-checker == 'true'`.
 - Then: one fake-data email sent to Mailpit locally.
+
+---
+
+## Entry 26 — 2026-12-17 — Secrets: Parameter Store + KMS for v1.0.0; OpenBao later as a lab comparison
+
+**Problem**
+- The Terraform repo recorded Parameter Store + KMS for secrets (2026-12-09). The FreshTrack `CLAUDE.md`,
+  `docs/architecture.md`, `README.md` and Entry 23 still said OpenBao. The vault had no note of the decision.
+
+**Decision**
+- v1.0.0: AWS Systems Manager Parameter Store (SecureString) + KMS → External Secrets Operator → Kubernetes Secret
+  → Reloader. Standard parameters cost nothing, and the secrets survive `terraform destroy`.
+- ESO + Reloader move into v1.0.0 (changes the 2026-12-12 plan in Entry 23).
+- OpenBao on Minikube after v1.0.0, as a learning comparison: only the ESO `SecretStore` provider changes.
+- Still open: the AWS-managed `aws/ssm` key (free) or a customer-managed KMS key (about $1/month, 7–30 day deletion wait).
+
+**Implementation**
+- Branch `docs/secrets-decision-and-entry25`: `CLAUDE.md` tools table, `docs/architecture.md` (principles and tools table),
+  `README.md` (add-ons, namespaces, Secret note, release plan, milestone 4). Fixed doubled text in Entry 25.
+
+**Verification**
+- Docs only. Pending: this PR's run skips `checks` and `web-checks` and runs `changes`, `manifest-checks` and `repo-scan`.
+- Not checked: the cost figures above against the current AWS pricing pages.
+
+**Troubleshooting**
+- None.
+
+**Lesson**
+- Rotation is ESO polling (`refreshInterval`); Parameter Store has no built-in rotation.
+- Reloader watches Kubernetes Secrets only, never the external store.
+- Record a decision in every repo that depends on it, or the docs drift apart.
+
+**Next step**
+- Terraform repo: check what `AmazonSSMManagedInstanceCore` already allows, scope SSM reads to `/freshtrack/*`,
+  check whether `kms:Decrypt` is needed, and the IMDS hop limit (`ec2.tf:62`) so ESO Pods can use the instance role.
+  Handoff: vault `08-Agents/Handoffs/2026-12-17-freshtrack-checker-ci-secrets-claude.md`.

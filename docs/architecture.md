@@ -178,9 +178,10 @@ Every container has CPU, memory and ephemeral-storage requests and limits. Every
   it is added on purpose.
 - The landing page never mentions the morning email until reminders exist, and its date wording describes
   dates only (it never says whether food is safe to eat).
-- Secrets live in OpenBao/Vault and are synced into Kubernetes by External Secrets
-  Operator. Reloader restarts Pods when a secret changes. Secrets are never baked
-  into images and never committed.
+- Secrets live in AWS Systems Manager Parameter Store (SecureString, encrypted with KMS) and are synced into
+  Kubernetes by External Secrets Operator, which polls on a `refreshInterval`. Reloader restarts Pods when the
+  Kubernetes Secret changes. Secrets survive `terraform destroy`, are never baked into images and never committed.
+  Decided 2026-12-17 (Entry 26). OpenBao on Minikube follows after v1.0.0 as a learning comparison.
 - Hardened images: pinned base image digest, hash-locked dependencies, non-root user, small image.
 - NetworkPolicies limit who can talk to whom.
 
@@ -337,7 +338,7 @@ Alertmanager (alerts). A first useful alert: "the morning reminder Job failed."
 | Server configuration | Ansible | cloud-init |
 | Packaging | Helm | Kustomize |
 | GitOps | Argo CD | Flux |
-| Secrets | OpenBao/Vault + External Secrets Operator + Reloader | Sealed Secrets, SOPS |
+| Secrets | AWS Parameter Store + KMS + External Secrets Operator + Reloader | OpenBao/Vault, Sealed Secrets, SOPS |
 | Monitoring | Prometheus, Grafana, Loki, Alloy, Alertmanager | VictoriaMetrics |
 
 Versions are chosen when each tool is introduced, after checking its official docs.
