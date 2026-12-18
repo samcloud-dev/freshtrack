@@ -1519,8 +1519,9 @@ automatically stopped broken or messy code from reaching `main`.
 - GitHub, reported by Perry's review of PR #49 at `de74f67`: a docs-only branch push skipped both image jobs and passed
   manifest validation; the PR run ran both image jobs because `ci.yml` changed.
 - GitHub, after the review fix (`5907c99`): run `50201371823` green (my check of the run page).
-- Not checked: `actionlint` (not installed). Pending, after the merge: a docs-only PR skips `checks` and `web-checks`
-  and runs `repo-scan`; a web-only PR runs `repo-scan` and `web-checks` but not `checks`.
+- GitHub, after the merge: docs-only PR run `50206838775`: `checks` and `web-checks` skipped, `repo-scan` ran
+  (reported by Samson).
+- Not checked: `actionlint` (not installed). Pending: a web-only PR runs `repo-scan` and `web-checks` but not `checks`.
 
 **Troubleshooting**
 - Perry's review blocked the merge: the whole-repo Trivy scan (packages and secrets) was a step inside `checks`, the api job.
@@ -1560,7 +1561,8 @@ automatically stopped broken or messy code from reaching `main`.
   `README.md` (add-ons, namespaces, Secret note, release plan, milestone 4). Fixed doubled text in Entry 25.
 
 **Verification**
-- Docs only. Pending: this PR's run skips `checks` and `web-checks` and runs `changes`, `manifest-checks` and `repo-scan`.
+- Docs only. PR run `50206838775`: `checks` and `web-checks` skipped; `changes`, `manifest-checks` and `repo-scan` ran
+  (reported by Samson).
 - Not checked: the cost figures above against the current AWS pricing pages.
 
 **Troubleshooting**

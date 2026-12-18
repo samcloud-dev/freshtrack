@@ -244,8 +244,8 @@ Its quality gate must pass before merge.
 **What the pipeline does not cover yet (honest limits)**
 - Per-folder change detection (branch `ci/per-folder-path-filters`, 2026-12-17): each image job runs only when its own
   folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
-  Verified on GitHub: pending. A docs-only run must skip both image jobs and run "repo-scan";
-  a web-only run must run "repo-scan" and "web-checks", but not "checks".
+  Verified on GitHub: docs-only PR run 50206838775 skipped both image jobs and ran "repo-scan".
+  Pending: a web-only run must run "repo-scan" and "web-checks", but not "checks".
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
 - `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.
