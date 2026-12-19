@@ -29,9 +29,13 @@ class ApiClient:
         try:
             # The scheme is checked in __init__, so this only opens http(s) URLs.
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # nosec B310
-                return json.load(response)["items"]
-        except (OSError, ValueError, KeyError) as exc:
+                body = json.load(response)
+        except (OSError, ValueError) as exc:
             # Never return [] here: that would look like "nothing is due".
             raise ApiError(
                 f"could not get due items: {exc.__class__.__name__}"
             ) from exc
+        # "Nothing is due" is an empty list. Anything that is not a list is a bad answer.
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+            raise ApiError("could not get due items: unexpected answer from the api")
+        return body["items"]
