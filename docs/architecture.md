@@ -201,7 +201,7 @@ cook, taste, get QC release, dispatch. Each stage is a gate; a failure stops eve
 | 5 | SHIP | Dispatch | Push to Docker Hub tagged with the git SHA, **only on `main`** | Nothing new: it only releases what passed every gate. A token in the `main`-only environment `dockerhub` | **Built** for the api (PR #10) and web (job `ship-web`, PR #30) |
 
 ```
-Built today (.github/workflows/ci.yml, seven jobs):
+Built today (.github/workflows/ci.yml, eight jobs):
 
 job "manifest-checks" (every push and PR):
   download kubeconform v0.8.0 (HTTPS only) → check its SHA-256
@@ -215,7 +215,10 @@ job "changes" (every push and PR):
   run everything when unsure: comparison unavailable (e.g. a new branch) or .github/workflows/ changed
   api=false → "checks" and "ship" are skipped; web=false → "web-checks" and "ship-web" are skipped
   docs-only changes (docs/, README.md, .gitignore) run only "changes", "manifest-checks" and "repo-scan"
-  expiry-checker is detected but no job reads it yet (planned: "checker-checks")
+  expiry-checker=false → "checker-checks" is skipped
+
+job "checker-checks" (needs: changes; no image yet, so no ship job needs it):
+  Ruff lint → Ruff format → pytest
 
 job "checks" (needs: changes):
 push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit
@@ -248,6 +251,7 @@ Its quality gate must pass before merge.
   folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
   Verified on GitHub: docs-only PR run 50206838775 skipped both image jobs and ran "repo-scan".
   Pending: a web-only run must run "repo-scan" and "web-checks", but not "checks".
+  Pending: a checker-only run must run "repo-scan" and "checker-checks", but not "checks" or "web-checks".
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
 - `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.

@@ -1586,3 +1586,41 @@ automatically stopped broken or messy code from reaching `main`.
   to Pods (no IMDS hop-limit change for ESO). How ESO gets its own scoped credentials on k3s is an open decision.
   Create the parameters (and any customer-managed key) outside the disposable k3s stack.
   Handoff: vault `08-Agents/Handoffs/2026-12-17-freshtrack-checker-ci-secrets-claude.md`.
+
+---
+
+## Entry 27 — 2026-12-18 — CI: the expiry-checker tests run in their own job
+
+**Problem**
+- `changes` detected `expiry-checker/` changes, but no job read the result. A broken checker test would not fail CI.
+
+**Decision**
+- A small `checker-checks` job: Ruff and pytest only, because the checker has no image yet.
+- It is not in `needs` for `ship` or `ship-web`: on an api-only change it is skipped, and that would skip `ship` too.
+
+**Implementation**
+- PR #51, branch `ci/checker-checks`: new job in `ci.yml`, plus hash-locked `expiry-checker/requirements-dev.in` and `.txt`.
+- `-c ../web/requirements-dev.txt` reuses web's locked versions without installing web's packages.
+
+**Verification**
+- Local: the YAML has 8 jobs and the 7 existing jobs are unchanged. All 6 locked packages match web's versions and hashes.
+- GitHub, before the merge (my screenshots): all six check jobs passed; the pytest log shows `1 passed`.
+- GitHub, after the merge: `main` run `50417083344`: all 8 jobs passed, including `ship` and `ship-web` (my screenshot).
+  Everything ran because `ci.yml` changed, so this run does not prove the path filter.
+- Muse and Perry approved PR #51 (reported by me).
+- Pending: a checker-only PR runs `checker-checks` but not `checks` or `web-checks`.
+- Pending: confirm `checker-checks` is a required check in the `protect-main` ruleset.
+
+**Troubleshooting**
+- `checker-checks:` with 4 spaces landed inside `web-checks`; with 0 spaces it ended the `jobs:` section.
+  Parsing the YAML locally caught both before the push. The error pointed to line 310, but the mistake was on line 281.
+
+**Lesson**
+- `grep` proves the text is there; parsing proves it is in the right place.
+- `-c` limits versions; `-r` installs packages.
+- `ship` runs only on a push to `main`, and only if the checks it needs ran and passed.
+- A new CI job does not block a merge until it is a required check.
+
+**Next step**
+- The checker's api client, test first. If that PR changes only `expiry-checker/`, it also proves the path filter.
+- Then one fake-data email to Mailpit.
