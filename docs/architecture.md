@@ -297,7 +297,7 @@ each push runs CI twice (`push` and `pull_request`); accepted because a run take
 - The image that ships is the exact file that was scanned (passed as an artifact), not a rebuild.
 - Tags are the commit SHA only, never `latest`, so every published image traces back to one commit.
 - The `main` branch is protected by the ruleset `protect-main`: pull request required (squash only, 0 approvals
-  because I work alone), `checks`, `web-checks` and `SonarCloud Code Analysis` must pass, branch must be up to date,
+  because I work alone), `checks`, `web-checks`, `checker-checks` and `SonarCloud Code Analysis` must pass, branch must be up to date,
   no force push, no deletion, empty bypass list. Tested: a direct push was rejected (GH013).
 - Trivy reads the image as a read-only tar file (`docker save`), never through the Docker socket.
 - The api image runs as non-root user 10001 and the web image as 10002, both from the same base image pinned by digest.

@@ -1609,7 +1609,8 @@ automatically stopped broken or messy code from reaching `main`.
   Everything ran because `ci.yml` changed, so this run does not prove the path filter.
 - Muse and Perry approved PR #51 (reported by me).
 - Pending: a checker-only PR runs `checker-checks` but not `checks` or `web-checks`.
-- Pending: confirm `checker-checks` is a required check in the `protect-main` ruleset.
+- `checker-checks` added to the required checks in the `protect-main` ruleset (done by me on GitHub, 2026-12-18).
+  Not tested yet with a failing checker PR.
 
 **Troubleshooting**
 - `checker-checks:` with 4 spaces landed inside `web-checks`; with 0 spaces it ended the `jobs:` section.
