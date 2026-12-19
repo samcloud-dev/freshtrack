@@ -1,0 +1,5 @@
+# Testing and linting only. The checker has no runtime packages yet.
+# Reuse the versions web already locked (release cooldown).
+-c ../web/requirements-dev.txt
+pytest==9.1.1
+ruff==0.17.0
