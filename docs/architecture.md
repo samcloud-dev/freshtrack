@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-17
+Last updated: 2026-12-23
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
@@ -39,9 +39,9 @@ FreshTrack **organises reminders**. It never says whether food is safe to eat.
 |---|---|---|---|
 | **web** | Flask + HTML templates, no JavaScript framework | The pages people see. Has no database access; it calls the api. | Built (Minikube; PR #35, verified Entry 20). Landing page at `/` public, app under `/app` (PR #32, Entry 18) |
 | **api** | Flask (JSON over HTTP) | All the rules, and the only component that reads or writes the database. | Built (Minikube; PR #14, verified Entry 10) |
-| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned |
+| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned. Code pieces merged and tested in CI (PRs #53–#56, Entry 28); not yet one runnable program, no image, no CronJob |
 | **PostgreSQL** | Database | Stores items, including used and discarded ones. | Built (Minikube StatefulSet; verified Entry 9) |
-| **Mailpit** | Fake mail server (dev/test only) | Catches emails so no real email is sent while we test. | Planned |
+| **Mailpit** | Fake mail server (dev/test only) | Catches emails so no real email is sent while we test. | Planned in the cluster. Laptop: one manual test with fake data, 2026-12-23 (Entry 28) |
 
 Every app exposes `/health` (am I alive?) and `/ready` (can I reach what I need?
 For the api, that means the database).
@@ -118,7 +118,7 @@ The household email address is **not** stored in the database. It comes from con
 
 | Environment | Purpose | Email | Status |
 |---|---|---|---|
-| Laptop (WSL Ubuntu) | Write and test code | Mailpit | In use for code and tests (api and web virtual environments); Mailpit Planned |
+| Laptop (WSL Ubuntu) | Write and test code | Mailpit | In use for code and tests (api and web virtual environments); Mailpit: one manual test, 2026-12-23 (Entry 28) |
 | Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit Planned |
 | k3s on AWS EC2, ca-central-1 (about 1 week) | Household trial and demo | Amazon SES sandbox or Gmail App Password (to decide) | Planned |
 
@@ -251,7 +251,7 @@ Its quality gate must pass before merge.
   folder changes, so `main` no longer publishes new api or web images for docs-only or other-app changes.
   Verified on GitHub: docs-only PR run 50206838775 skipped both image jobs and ran "repo-scan".
   Pending: a web-only run must run "repo-scan" and "web-checks", but not "checks".
-  Pending: a checker-only run must run "repo-scan" and "checker-checks", but not "checks" or "web-checks".
+  Verified on GitHub: checker-only PR runs (#53–#56, e.g. 50423516398) ran "repo-scan" and "checker-checks" and skipped "checks" and "web-checks" (Entry 28).
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
 - `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.
