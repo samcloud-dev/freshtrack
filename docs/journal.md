@@ -1625,3 +1625,59 @@ automatically stopped broken or messy code from reaching `main`.
 **Next step**
 - The checker's api client, test first. If that PR changes only `expiry-checker/`, it also proves the path filter.
 - Then one fake-data email to Mailpit.
+
+## Entry 28 — 2026-12-23 — expiry-checker: the email pieces, and the first email in Mailpit
+
+**Problem**
+- The checker could work out the Toronto date, but it could not yet ask the api for items,
+  word the reminder or send an email.
+
+**Decision**
+- Four small PRs, each test first and each changing only `expiry-checker/`: api client, wording, email text, sending.
+- One job per file. Only `mailer.py` sends email, so the tests can swap the mail server for a fake one.
+- The subject shows only the number of items, so food names stay out of phone notifications.
+- Plain `smtplib` with no login or TLS yet: fine for Mailpit on my laptop, must be added before a real mail provider.
+
+**Implementation**
+- PR #53 `api_client.py`: calls `GET /items/due?today=YYYY-MM-DD` with Python's built-in `urllib`.
+  Review fix (found by Perry): reject an api answer where `items` is not a list.
+- PR #54 `wording.py`: one date line per item, different for best before and expiration date (design Q1 and Q2).
+- PR #55 `digest.py`: subject `FreshTrack: N items to check`; two lines per item, in the api's order (oldest date first).
+- PR #56 `mailer.py`: sends one plain-text email with a 10-second timeout. Any problem raises an error, so the Job fails.
+- All four merged on 2026-12-18; Muse and Perry reviewed each one (reported by me).
+
+**Verification**
+- GitHub, PR runs 50423516398 (#53), 50426037019 (#54), 50427857308 (#55), 50429761572 (#56):
+  `checker-checks` passed; `checks`, `web-checks`, `ship` and `ship-web` were skipped.
+  This proves the checker-only path filter that was pending since Entry 25.
+- GitHub, `main` runs after each merge (50423674123, 50426440735, 50428440962, 50430873926): `checker-checks` passed
+  and both ship jobs were skipped, so no new api or web images.
+- Mailpit on my laptop (2026-12-23): the `axllent/mailpit` image already on my laptop, pinned by digest
+  `sha256:1c0beb8d…`, reports v1.34.1. Ports 1025 and 8025 are bound to 127.0.0.1 only.
+  A throwaway script built an email from three fake items with `digest.build_email` and sent it with
+  `mailer.send_email`. Mailpit's API showed 1 message, subject `FreshTrack: 3 items to check`, plain text only:
+  ```
+  Expiration date passed 2 days ago. Follow the guidance on the label.
+  Best before date is today
+  Best before date in 2 days
+  ```
+- Mail server down (reported by me, output not kept): with Mailpit stopped, the same script failed with
+  `ConnectionRefusedError` and printed no "sent". Refused, not a timeout: nothing was listening on port 1025.
+- Not built yet: one program that runs api → email in a single run, the `0 items due, no email sent` log line,
+  the checker image, the CronJob.
+
+**Troubleshooting**
+- A Mailpit image was already on my laptop, but no journal entry or handoff recorded a test. I ran it again and wrote it down.
+- My prediction got the meaning of each line right but not the exact words (I missed "ago. Follow the guidance on the
+  label." and the word "date"). The tests compare whole strings, so exact wording matters.
+
+**Lesson**
+- A fake SMTP server in unit tests proves my code hands over the right message; a real mail catcher proves the SMTP
+  conversation works.
+- A test with no written record has to be run again.
+- The PR run is the evidence for a path filter. The first push of a new branch runs everything by design.
+
+**Next step**
+- One entry point for the whole flow: Toronto date → api → email, or the log line `0 items due, no email sent`,
+  with settings from environment variables. Fix the old comment in `checker.py` in the same PR.
+- Then the checker image and Mailpit on Minikube.
