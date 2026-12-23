@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-17
+Last updated: 2026-12-23
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
