@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
@@ -39,9 +39,9 @@ FreshTrack **organises reminders**. It never says whether food is safe to eat.
 |---|---|---|---|
 | **web** | Flask + HTML templates, no JavaScript framework | The pages people see. Has no database access; it calls the api. | Built (Minikube; PR #35, verified Entry 20). Landing page at `/` public, app under `/app` (PR #32, Entry 18) |
 | **api** | Flask (JSON over HTTP) | All the rules, and the only component that reads or writes the database. | Built (Minikube; PR #14, verified Entry 10) |
-| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned. Code pieces merged and tested in CI (PRs #53–#56, Entry 28); runnable program merged (#58), verified end to end on the laptop (Entry 29); no image, no CronJob |
+| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | **Built** (Minikube CronJob `expiry-checker`, 7:00 America/Toronto): image PR #60, manifests PR #61. Manual run `checker-manual-1` verified 2026-12-24 (Entry 30); first scheduled 7:00 run not yet verified |
 | **PostgreSQL** | Database | Stores items, including used and discarded ones. | Built (Minikube StatefulSet; verified Entry 9) |
-| **Mailpit** | Fake mail server (dev/test only) | Catches emails so no real email is sent while we test. | Planned in the cluster. Laptop: one manual test with fake data, 2026-12-23 (Entry 28) |
+| **Mailpit** | Fake mail server (dev/test only) | Catches emails so no real email is sent while we test. | **Built** (Minikube, PR #61, Entry 30): v1.35.1 pinned by digest, non-root 10001:10001, ClusterIP only. Its inbox has no login, so it is never exposed |
 
 Every app exposes `/health` (am I alive?) and `/ready` (can I reach what I need?
 For the api, that means the database).
@@ -119,7 +119,7 @@ The household email address is **not** stored in the database. It comes from con
 | Environment | Purpose | Email | Status |
 |---|---|---|---|
 | Laptop (WSL Ubuntu) | Write and test code | Mailpit | In use for code and tests (api and web virtual environments); Mailpit: one manual test, 2026-12-23 (Entry 28) |
-| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit Planned |
+| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit and the expiry-checker CronJob (PR #61, Entry 30) |
 | k3s on AWS EC2, ca-central-1 (about 1 week) | Household trial and demo | Amazon SES sandbox or Gmail App Password (to decide) | Planned |
 
 AWS infrastructure is defined in a separate repo, `terraform-aws-platform`.
@@ -195,13 +195,13 @@ cook, taste, get QC release, dispatch. Each stage is a gate; a failure stops eve
 | # | Stage | Factory version | What it does | What it catches | Status |
 |---|---|---|---|---|---|
 | 1 | CHECK | Incoming raw-material inspection | One job, `checks`, with steps in order: lint + format check (Ruff), unit tests (pytest), code scan (bandit), source scan (Trivy `fs`: vulnerable packages + secrets) | Messy or broken code, wrong logic, risky Python patterns, vulnerable runtime packages, committed secrets | **Built** for the api (PR #4, #5) and web (job `web-checks`, PR #26; Trivy `fs` already covers `web/requirements.txt`) |
-| 2 | BUILD | Production | Build the Docker image for web, api and expiry-checker, tagged with the commit SHA | Dockerfile errors, missing dependencies | **Built** for the api (PR #7) and web (PR #28); expiry-checker Planned |
-| 3 | PROVE | Taste test on the line | Start the container and call `/health` (the checker runs a dry run) | An image that builds but won't start | **Built** for the api (PR #7) and web (PR #28, with throwaway `SECRET_KEY` and `API_URL`) |
-| 4 | SCAN | QC release testing | Trivy image scan: fail on fixable HIGH/CRITICAL, report everything | Vulnerabilities and secrets in the base image, OS packages and Python packages | **Built** for the api (PR #7) and web (PR #28) |
-| 5 | SHIP | Dispatch | Push to Docker Hub tagged with the git SHA, **only on `main`** | Nothing new: it only releases what passed every gate. A token in the `main`-only environment `dockerhub` | **Built** for the api (PR #10) and web (job `ship-web`, PR #30) |
+| 2 | BUILD | Production | Build the Docker image for web, api and expiry-checker, tagged with the commit SHA | Dockerfile errors, missing dependencies | **Built** for the api (PR #7), web (PR #28) and expiry-checker (PR #60) |
+| 3 | PROVE | Taste test on the line | Start the container and call `/health` (the checker runs a dry run) | An image that builds but won't start | **Built** for the api (PR #7), web (PR #28, with throwaway `SECRET_KEY` and `API_URL`) and expiry-checker (PR #60: time zone data loads, and with no settings it stops with exactly `API_URL is not set`) |
+| 4 | SCAN | QC release testing | Trivy image scan: fail on fixable HIGH/CRITICAL, report everything | Vulnerabilities and secrets in the base image, OS packages and Python packages | **Built** for the api (PR #7), web (PR #28) and expiry-checker (PR #60) |
+| 5 | SHIP | Dispatch | Push to Docker Hub tagged with the git SHA, **only on `main`** | Nothing new: it only releases what passed every gate. A token in the `main`-only environment `dockerhub` | **Built** for the api (PR #10), web (job `ship-web`, PR #30) and expiry-checker (job `ship-checker`, PR #60) |
 
 ```
-Built today (.github/workflows/ci.yml, eight jobs):
+Built today (.github/workflows/ci.yml, nine jobs):
 
 job "manifest-checks" (every push and PR):
   download kubeconform v0.8.0 (HTTPS only) → check its SHA-256
@@ -217,8 +217,12 @@ job "changes" (every push and PR):
   docs-only changes (docs/, README.md, .gitignore) run only "changes", "manifest-checks" and "repo-scan"
   expiry-checker=false → "checker-checks" is skipped
 
-job "checker-checks" (needs: changes; no image yet, so no ship job needs it):
+job "checker-checks" (needs: changes):
   Ruff lint → Ruff format → pytest
+  → build checker image (tag = commit SHA) → prove it starts: time zone data loads, and with no settings
+    it stops with exactly "API_URL is not set" (a missing module also exits 1, so the message is checked)
+  → docker save → Trivy image: full report → Trivy image: gate
+  → (main only) hand checker-image.tar to the ship-checker job as an artifact (kept 1 day)
 
 job "checks" (needs: changes):
 push (any branch) / PR → Ruff lint → Ruff format → pytest → bandit
@@ -241,6 +245,10 @@ job "web-checks" (needs: changes; runs alongside "checks", no secrets, no databa
 
 job "ship-web" (push to main only, needs: web-checks + manifest-checks + repo-scan, environment: dockerhub):
   download web-image.tar → docker load → tag samayohub/freshtrack-web:<commit SHA>
+  → docker login (token via stdin) → docker push → docker logout (always)
+
+job "ship-checker" (push to main only, needs: checker-checks + manifest-checks + repo-scan, environment: dockerhub):
+  download checker-image.tar → docker load → tag samayohub/freshtrack-checker:<commit SHA>
   → docker login (token via stdin) → docker push → docker logout (always)
 SonarCloud runs alongside through Automatic Analysis (its GitHub app, not ci.yml).
 Its quality gate must pass before merge.
@@ -300,13 +308,15 @@ each push runs CI twice (`push` and `pull_request`); accepted because a run take
   because I work alone), `checks`, `web-checks`, `checker-checks` and `SonarCloud Code Analysis` must pass, branch must be up to date,
   no force push, no deletion, empty bypass list. Tested: a direct push was rejected (GH013).
 - Trivy reads the image as a read-only tar file (`docker save`), never through the Docker socket.
-- The api image runs as non-root user 10001 and the web image as 10002, both from the same base image pinned by digest.
+- The api image runs as non-root user 10001, the web image as 10002 and the expiry-checker image as 10001, all from the same
+  base image pinned by digest. The checker CronJob also runs with a read-only root filesystem.
 
 **Speed**
 - Branch and PR runs: about 50 seconds (`checks` only). A `main` run with SHIP: about 1 min 22 s
   (run `40141996431`: `checks` 49 s, `ship` 26 s, plus the artifact hand-off).
 - Latest full `main` run with both images: about 2 minutes (run `47460900527`, all six jobs).
   A manifest-only `main` run: 15 seconds (run `47465507816`; image jobs skipped).
+- First `main` run with all nine jobs (three images shipped, because `ci.yml` changed): 1 min 48 s (run `51654606146`, PR #60).
 - Earlier, before SHIP: about 40 seconds (run `38953043940`). The two image-scan steps share one
   Trivy database download (`--cache-dir`); no other caches are used.
 - `timeout-minutes: 10` on each job. `concurrency` cancels outdated pull request runs; runs on `main` are never cancelled.
