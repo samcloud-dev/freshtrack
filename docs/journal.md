@@ -1727,3 +1727,67 @@ automatically stopped broken or messy code from reaching `main`.
 
 **Next step**
 - The checker image: Dockerfile and CI image job. Then Mailpit and the CronJob on Minikube.
+
+## Entry 30 — 2026-12-24 — expiry-checker: an image, Mailpit and a CronJob on Minikube
+
+**Problem**
+- The checker worked on my laptop but had no image, so Kubernetes could not run it.
+- Inside the cluster there was no mail catcher and no schedule.
+
+**Decision**
+- Checker image: same base image and digest as api and web; no `pip install` (standard library only);
+  only the five program files; non-root user 10001; no `EXPOSE`, because it is a Job, not a server.
+- CI: the same build → prove → Trivy → ship path as api and web, in `checker-checks` and a new `ship-checker`.
+- Docker Hub repos stay public: the images hold no secrets or personal data, and a private repo would need a
+  pull secret in every cluster.
+- Mailpit v1.35.1 (released 2026-12-13): the newest release older than my 1–2 week cooldown.
+- CronJob: `0 7 * * *` with `timeZone: America/Toronto`; `backoffLimit: 2` for a brief api hiccup;
+  `concurrencyPolicy: Forbid` (no double emails); keep 3 successful and 3 failed Jobs.
+- Settings: a ConfigMap in Git; `MAIL_TO` in a Secret created by hand, never in Git. Later, ESO creates the same
+  Secret from Parameter Store, so the CronJob does not change. It needs no Reloader: every run is a new Pod.
+
+**Implementation**
+- PR #60: `expiry-checker/Dockerfile`; `checker-checks` builds, proves, scans and hands the image over;
+  `ship-checker` pushes `samayohub/freshtrack-checker:<commit SHA>`.
+- PR #61: `deploy/k8s/mailpit.yaml` (Deployment + ClusterIP Service, ports 1025 and 8025) and
+  `deploy/k8s/checker-cronjob.yaml` (ConfigMap + CronJob, image pinned to the CI-shipped digest).
+- Both run as non-root 10001:10001 with no privilege escalation and all capabilities dropped; the checker also
+  has a read-only root filesystem. No service-account token for either.
+
+**Verification**
+- Local image: 54.2 MB content size (base 43.3 MB). My code layer is 28.7 kB; the Debian updates layer is 30.3 MB.
+  Inside: `uid=10001`; `tzdata` installed; no settings → `API_URL is not set`, exit code 1; read-only filesystem works.
+- Smoke step run locally with GitHub's bash flags: passes on the real image, and fails with
+  `ModuleNotFoundError` on an image built without `api_client.py`.
+- PR #60: PR run 51653851300 and `main` run 51654606146 passed. All nine jobs ran because `ci.yml` changed, so
+  `main` shipped all three images. The new api and web tags hold the same code and were not promoted.
+- Docker Hub (public API): `freshtrack-checker` is public; tag `74179a3…` has digest `sha256:7638658c…`, the same
+  digest as in the `ship-checker` log.
+- Mailpit on Minikube: `1/1 Running`, image digest `sha256:1f1a1099…`, `/livez` and `/readyz` probes pass, the
+  Service has a ready endpoint, and the process runs as `uid=10001 gid=10001`.
+- CronJob: server-side dry run passed. A manual Job `checker-manual-1` (created from the CronJob) completed 1/1 in
+  10 seconds. Log: `1 item due, email sent`. Mailpit: one message, `FreshTrack: 1 item to check`.
+- PR #61: PR run 51664494590 and `main` run 51665724933 ran only `changes`, `manifest-checks` and `repo-scan`
+  (manifest-only change).
+- Not yet: the first scheduled 7:00 run.
+
+**Troubleshooting**
+- My Dockerfile first copied `app.py db.py` (the api's files) with no destination, then `api-client.py` instead of
+  `api_client.py`. A file name has to match exactly, and Python cannot import a module with a hyphen in its name.
+- Mailpit's docs say nothing about non-root or health endpoints, so I tested them myself: run as user 10001 it
+  starts and stores mail, and `/livez` and `/readyz` return 200.
+- In the Pod, Mailpit ran as `uid=10001` but `gid=0` (root group): I had set `runAsUser` but not `runAsGroup`.
+  Adding `runAsGroup: 10001` fixed it. The Deployment replaced the Pod: a new ReplicaSet, not an in-place edit.
+- `kubectl get jobs,pods -w` fails with "you may only specify a single resource type": watch follows one kind only.
+- api and web showed a restart at 16:49 UTC: last state `Completed`, exit code 0, eight seconds apart, postgres not
+  restarted. A clean stop, not a crash; the cause is not known.
+
+**Lesson**
+- To test a CronJob, create a Job from it (`kubectl create job --from=cronjob/...`); never change the schedule.
+- Running means the process started; Ready means it can take traffic.
+- A smoke test that expects a failure must check the exact message.
+- Check the user and group inside the running Pod, not only in the manifest.
+
+**Next step**
+- Check the first scheduled run after 7:00 tomorrow (`kubectl get cronjob,jobs`, `kubectl logs`).
+- Phase 2: NetworkPolicy, then TLS and basic auth at the edge, then tag v1.0.0.
