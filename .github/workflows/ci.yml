@@ -2,9 +2,10 @@
 #   repo-scan  - every run: Trivy scan of the whole repo for vulnerable packages and secrets
 #   checks     - api: lint, test (real PostgreSQL), scan code, build, prove /health, scan image
 #   web-checks - web: lint, test, scan code, build, prove /health, scan image
-#   checker-checks - expiry-checker: lint, test (no image yet)
+#   checker-checks - expiry-checker: lint, test, build, prove it starts, scan image
 #   ship       - main only: push the exact scanned api image to Docker Hub, tagged with the git SHA
 #   ship-web   - main only: push the exact scanned web image to Docker Hub, tagged with the git SHA
+#   ship-checker - main only: push the exact scanned checker image to Docker Hub, tagged with the git SHA
 # A failed step skips the steps after it. Details: docs/architecture.md, section 9.
 name: CI
 
@@ -277,12 +278,12 @@ jobs:
         if: always()
         run: docker logs ft-web
 
-  # expiry-checker: lint and tests only. No image yet, so nothing to build, scan or ship.
+  # expiry-checker: lint, test, build, prove the image starts, scan it. Not shipped yet.
   checker-checks:
     needs: changes
     if: needs.changes.outputs.expiry-checker == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -305,6 +306,54 @@ jobs:
       - name: Tests (expiry-checker)
         working-directory: expiry-checker
         run: pytest -v
+
+      - name: Build the checker image
+        run: docker build -t "freshtrack-checker:$GITHUB_SHA" expiry-checker/
+
+      # PROVE: the checker is a Job, not a server, so there is no /health to call.
+      # 1. The time zone data is in the image (without it, every morning run would crash).
+      # 2. With no settings it must stop at the settings step. Reaching that step proves Python
+      #    started and every module was copied. Check the exact message: a missing module also
+      #    exits with 1, and must not pass.
+      - name: Prove the checker image starts
+        run: |
+          docker run --rm "freshtrack-checker:$GITHUB_SHA" \
+            python -c "from zoneinfo import ZoneInfo; ZoneInfo('America/Toronto')"
+          if out=$(docker run --rm "freshtrack-checker:$GITHUB_SHA" 2>&1); then
+            echo "Expected the checker to stop without settings, but it exited 0"
+            exit 1
+          fi
+          echo "$out"
+          echo "$out" | grep -F "API_URL is not set"
+
+      # SCAN IMAGE: same Trivy report and gate as the api and web.
+      - name: Save the checker image to a file
+        run: docker save "freshtrack-checker:$GITHUB_SHA" -o "$RUNNER_TEMP/checker-image.tar"
+      - name: Scan the checker image - full report (Trivy)
+        run: >-
+          docker run --rm
+          -v "$RUNNER_TEMP/checker-image.tar:/image.tar:ro"
+          -v "$RUNNER_TEMP/trivy-cache:/cache"
+          ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+          image --cache-dir /cache --scanners vuln,secret --input /image.tar
+      - name: Scan the checker image - gate (Trivy)
+        run: >-
+          docker run --rm
+          -v "$RUNNER_TEMP/checker-image.tar:/image.tar:ro"
+          -v "$RUNNER_TEMP/trivy-cache:/cache"
+          ghcr.io/aquasecurity/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+          image --cache-dir /cache --skip-db-update --scanners vuln,secret
+          --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
+
+      # Main only: hand the scanned checker image to the ship-checker job (other branches never ship).
+      - name: Hand the checker image to the ship-checker job
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: checker-image
+          path: ${{ runner.temp }}/checker-image.tar
+          retention-days: 1
+          if-no-files-found: error
 
   # SHIP: push the exact scanned image to Docker Hub. Only on a push to main.
   ship:
@@ -363,6 +412,41 @@ jobs:
 
       - name: Tag the image for Docker Hub
         run: docker tag "freshtrack-web:$GITHUB_SHA" "$IMAGE:$GITHUB_SHA"
+
+      # Token through stdin, so it never appears in the command line or logs.
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push the image
+        run: docker push "$IMAGE:$GITHUB_SHA"
+
+      - name: Log out of Docker Hub
+        if: always()
+        run: docker logout
+
+  ship-checker:
+    needs: [checker-checks, manifest-checks, repo-scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: dockerhub # token lives here; only main can use it
+    env:
+      IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/freshtrack-checker
+    steps:
+      - name: Get the scanned checker image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: checker-image
+          path: ${{ runner.temp }}
+
+      - name: Load the image into Docker
+        run: docker load -i "$RUNNER_TEMP/checker-image.tar"
+
+      - name: Tag the image for Docker Hub
+        run: docker tag "freshtrack-checker:$GITHUB_SHA" "$IMAGE:$GITHUB_SHA"
 
       # Token through stdin, so it never appears in the command line or logs.
       - name: Log in to Docker Hub
