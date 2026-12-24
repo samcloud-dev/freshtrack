@@ -1,0 +1,81 @@
+# Settings for the expiry-checker that are not sensitive. The household address (MAIL_TO)
+# is personal data, so it lives in the Secret "freshtrack-checker", created by hand, never in Git.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: freshtrack-checker
+  namespace: freshtrack
+  labels:
+    app.kubernetes.io/name: expiry-checker
+    app.kubernetes.io/part-of: freshtrack
+data:
+  API_URL: http://api.freshtrack:80
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  MAIL_FROM: freshtrack@example.test
+  HOUSEHOLD_TIMEZONE: America/Toronto
+---
+# Every morning at 7:00 Toronto time: ask the api for due items, email them or log an empty day.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: expiry-checker
+  namespace: freshtrack
+  labels:
+    app.kubernetes.io/name: expiry-checker
+    app.kubernetes.io/part-of: freshtrack
+spec:
+  schedule: "0 7 * * *"
+  timeZone: America/Toronto
+  # Never run two checks at once (no double emails).
+  concurrencyPolicy: Forbid
+  # If the cluster was down at 7:00, still run if it comes back within an hour; later, skip the day.
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Up to 2 retries for a brief api or mail hiccup.
+      backoffLimit: 2
+      # Stop a stuck run after 5 minutes.
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: expiry-checker
+            app.kubernetes.io/part-of: freshtrack
+        spec:
+          # A failed run creates a new Pod instead of restarting in place, so each attempt keeps its logs.
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: expiry-checker
+              # Tag = git commit, digest = the exact bytes CI scanned and shipped.
+              image: samayohub/freshtrack-checker:74179a30100835476b07773339ef748a56971f5d@sha256:7638658c63cdfe06d782a738827fae52f3550ba2800bf5c2851a37be0224e42f
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - configMapRef:
+                    name: freshtrack-checker
+              env:
+                - name: MAIL_TO
+                  valueFrom:
+                    secretKeyRef:
+                      name: freshtrack-checker
+                      key: mail-to
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 25m
+                  memory: 32Mi
+                  ephemeral-storage: 16Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+                  ephemeral-storage: 64Mi
