@@ -39,7 +39,7 @@ FreshTrack **organises reminders**. It never says whether food is safe to eat.
 |---|---|---|---|
 | **web** | Flask + HTML templates, no JavaScript framework | The pages people see. Has no database access; it calls the api. | Built (Minikube; PR #35, verified Entry 20). Landing page at `/` public, app under `/app` (PR #32, Entry 18) |
 | **api** | Flask (JSON over HTTP) | All the rules, and the only component that reads or writes the database. | Built (Minikube; PR #14, verified Entry 10) |
-| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned. Code pieces merged and tested in CI (PRs #53–#56, Entry 28); not yet one runnable program, no image, no CronJob |
+| **expiry-checker** | Python script run by a Kubernetes CronJob | Every morning, asks for due items and sends one email. | Planned. Code pieces merged and tested in CI (PRs #53–#56, Entry 28); runnable program merged (#58), verified end to end on the laptop (Entry 29); no image, no CronJob |
 | **PostgreSQL** | Database | Stores items, including used and discarded ones. | Built (Minikube StatefulSet; verified Entry 9) |
 | **Mailpit** | Fake mail server (dev/test only) | Catches emails so no real email is sent while we test. | Planned in the cluster. Laptop: one manual test with fake data, 2026-12-23 (Entry 28) |
 

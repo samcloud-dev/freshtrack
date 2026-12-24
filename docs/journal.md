@@ -1681,3 +1681,49 @@ automatically stopped broken or messy code from reaching `main`.
 - One entry point for the whole flow: Toronto date → api → email, or the log line `0 items due, no email sent`,
   with settings from environment variables. Fix the old comment in `checker.py` in the same PR.
 - Then the checker image and Mailpit on Minikube.
+
+## Entry 29 — 2026-12-24 — expiry-checker: one program for the whole flow, and the first real email
+
+**Problem**
+- The checker had four tested pieces but no single program for the CronJob to run.
+- Docs PR #57 could not merge: the required SonarCloud check never reported.
+
+**Decision**
+- `checker.py` gets one entry point. The sender is passed in, so tests use a fake and production uses the mailer.
+- Settings come only from environment variables, including `HOUSEHOLD_TIMEZONE`, so the CronJob's `timeZone`
+  and the checker's date can come from one place later.
+- A missing setting stops the run with its name, never its value: the household address must not reach logs.
+- Errors are not caught: a failed api or mail server gives exit code 1, so Kubernetes marks the Job Failed.
+
+**Implementation**
+- PR #58: `run(api, now, tz, send)`, `load_settings(environ)`, `main()`. Test first: each test failed before its code.
+- Log lines: `0 items due, no email sent`, or `N item(s) due, email sent` after the email is handed over.
+
+**Verification**
+- Local: 32 tests pass; Ruff lint and format pass, run from the repo root as CI runs them.
+- `python3 checker.py` with no settings: `RuntimeError: API_URL is not set`, exit code 1.
+- PR #58 run: `changes`, `manifest-checks`, `repo-scan`, `checker-checks` passed; `checks`, `web-checks`,
+  `ship`, `ship-web` skipped; 18 seconds. Merged as `c92276e`, identical to the tested commit.
+- Muse and Perry reviewed PR #58 (reported by me); no changes requested.
+- End to end (2026-12-23, 23:04 Toronto): Minikube api through `kubectl port-forward` → `checker.py` on my laptop
+  with the six settings inline (fake `example.test` addresses) → Mailpit. Log `1 item due, email sent`,
+  exit code 0; Mailpit: one message, `FreshTrack: 1 item to check`, created the same second.
+- Not yet: an empty-day run against the real api; the checker inside the cluster (image, CronJob).
+
+**Troubleshooting**
+- SonarCloud never started on #57: not in its PR list, no background task since 2026-12-18. My first retry
+  pushed nothing (the file was unchanged, so "nothing to commit"). A real one-line change re-triggered the analysis.
+  Why the first event was lost is not visible from my side. I did not remove or bypass the required check.
+- `docker` and `kubectl` failed with "Input/output error": both are links into Docker Desktop's WSL folder,
+  which had disappeared. Restarting Docker Desktop fixed it; the Pods restarted by themselves.
+- Ruff run from inside `expiry-checker/` reported import-order errors in untouched files; run from the repo root
+  (like CI) it passed. Ruff decides which imports are "ours" from the folder it starts in.
+
+**Lesson**
+- A quiet day must still leave a log line; otherwise it looks the same as a Job that never ran.
+- Log the name of a missing setting, never its value.
+- Read every git command's output: "nothing to commit" means nothing happened.
+- Connection refused and timeout point to different causes: nothing listening, or something dropping traffic.
+
+**Next step**
+- The checker image: Dockerfile and CI image job. Then Mailpit and the CronJob on Minikube.
