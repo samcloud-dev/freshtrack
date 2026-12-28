@@ -1791,3 +1791,56 @@ automatically stopped broken or messy code from reaching `main`.
 **Next step**
 - Check the first scheduled run after 7:00 tomorrow (`kubectl get cronjob,jobs`, `kubectl logs`).
 - Phase 2: NetworkPolicy, then TLS and basic auth at the edge, then tag v1.0.0.
+
+## Entry 31 — 2026-12-28 — NetworkPolicy: default deny, then allow by need
+
+**Problem**
+- Kubernetes lets every Pod talk to every other Pod. Before this change, web could open a connection straight to
+  PostgreSQL (`web -> postgres: OPEN`), although web only ever needs the api.
+- FreshTrack holds household data and will run on a public cloud server, so each Pod should reach only what it needs.
+
+**Decision**
+- One `default-deny` policy for every Pod in `freshtrack` (ingress and egress), then one policy per app that allows
+  only the paths FreshTrack uses: web→api, checker→api, checker→Mailpit, api→PostgreSQL, init-db→PostgreSQL.
+- Every Pod may reach CoreDNS: `kube-system` AND `k8s-app=kube-dns` in one rule, not two separate rules (that
+  would mean OR: any Pod in kube-system, or any Pod named kube-dns anywhere).
+- Rules use container ports (8000, 5432, 1025), not Service ports: a policy sees traffic after the Service.
+- All policies in one file, so the deny and the allows are applied together.
+
+**Implementation**
+- PR #63: `deploy/k8s/network-policies.yaml`, 8 NetworkPolicies. Calico enforces them on Minikube.
+- Each path is allowed on both ends: egress on the caller and ingress on the receiver.
+
+**Verification**
+- Before: web → postgres OPEN, web → api OPEN. Calico running; no NetworkPolicies anywhere.
+- Server-side dry run accepted all 8; every selector matched a real Pod or Job label.
+- After applying:
+  - web → postgres: `TimeoutError` (blocked). web → api: OPEN. mailpit → api: blocked.
+  - All Pods stayed 1/1 Ready (the api's `/ready` checks the database).
+  - A Job created from the CronJob completed 1/1 in 7 seconds; log `1 item due, email sent`; one email in Mailpit.
+  - `/app` loaded my list through `kubectl port-forward` (browser → web → api → PostgreSQL); the Mailpit inbox loaded too.
+    The landing page at `/` shows sample data only, so it does not prove the api path.
+- PR #63 merged as `8bd35ab`; the `main` run passed after one re-run (see Troubleshooting).
+
+**Troubleshooting**
+- The blocked call timed out instead of being refused: Calico drops denied packets without replying, so the
+  caller waits until its own limit. A timeout between Pods points to a NetworkPolicy or firewall first.
+- I named the branch after the file (`deploy/k8s/network-policies.yaml`). It was not pushed yet, so
+  `git branch -m deploy/network-policies` was enough.
+- The `main` run failed in `manifest-checks`: kubeconform could not download two schemas (ConfigMap, Job) from
+  GitHub. The summary said `Valid: 18, Invalid: 0, Errors: 2`: no manifest was wrong. The re-run passed.
+- Corrections to Entry 30:
+  - The api and web restart at 16:49 UTC on 2026-12-24 came from me restarting Docker Desktop. Postgres did not
+    restart at the same time, which this does not fully explain.
+  - The first scheduled 7:00 run has not happened yet. Minikube was off at 7:00 every day since, so the CronJob
+    shows `LAST SCHEDULE <none>`; today it was more than one hour late, so `startingDeadlineSeconds` skipped it.
+
+**Lesson**
+- Default deny, then allow by need; prove it with tests that must fail as well as tests that must pass.
+- A connection needs a rule on both Pods: egress out of one, ingress into the other.
+- Read the summary line before blaming the code: `Invalid: 0` means the files are fine.
+- A CronJob runs only if the cluster is up at the scheduled time.
+
+**Next step**
+- Check one scheduled 7:00 run with Minikube up before 7:00.
+- The Helm chart: one package with values files for Minikube now and k3s later.
