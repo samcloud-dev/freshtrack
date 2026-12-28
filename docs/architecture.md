@@ -1,6 +1,6 @@
 # FreshTrack — Architecture
 
-Last updated: 2026-12-24
+Last updated: 2026-12-28
 
 **Status rule:** a part is marked **Built** only when it is merged to `main` and verified.
 Everything else is **Planned**. Built so far: the CI stages CHECK, BUILD, PROVE, SCAN and SHIP for the api and web
@@ -119,7 +119,7 @@ The household email address is **not** stored in the database. It comes from con
 | Environment | Purpose | Email | Status |
 |---|---|---|---|
 | Laptop (WSL Ubuntu) | Write and test code | Mailpit | In use for code and tests (api and web virtual environments); Mailpit: one manual test, 2026-12-23 (Entry 28) |
-| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit and the expiry-checker CronJob (PR #61, Entry 30) |
+| Minikube (main lab, multi-node when useful) | Learn and practise Kubernetes, failure drills | Mailpit | **Built** for the api and PostgreSQL (PR #12) and web (PR #35): single-node profile `freshtrack` (Kubernetes 1.36, containerd, Calico); Mailpit and the expiry-checker CronJob (PR #61, Entry 30); default-deny NetworkPolicies enforced by Calico (PR #63, Entry 31) |
 | k3s on AWS EC2, ca-central-1 (about 1 week) | Household trial and demo | Amazon SES sandbox or Gmail App Password (to decide) | Planned |
 
 AWS infrastructure is defined in a separate repo, `terraform-aws-platform`.
@@ -158,7 +158,7 @@ Every container has CPU, memory and ephemeral-storage requests and limits. Every
 | CronJob | expiry-checker each morning, using `timeZone: America/Toronto` |
 | Ingress or Gateway API | Entry point to web; TLS + basic auth before public exposure |
 | ServiceAccount, RBAC | One identity per app, with only the permissions it needs (mostly none) |
-| NetworkPolicy | Only web→api, checker→api and api→PostgreSQL are allowed; everything else is blocked |
+| NetworkPolicy | **Built** (Minikube, PR #63, Entry 31): default deny, then only web→api, checker→api, checker→Mailpit, api→PostgreSQL and init-db→PostgreSQL (container ports), plus DNS; everything else is blocked. The Ingress controller will need its own rule to web |
 | Probes | Liveness → `/health`, readiness → `/ready` |
 | Requests and limits | Every container gets a fair, capped share of CPU and memory |
 | HPA | web/api scale on CPU during a load-test drill (a household doesn't need it, so we'll say that honestly) |
@@ -262,14 +262,16 @@ Its quality gate must pass before merge.
   Verified on GitHub: checker-only PR runs (#53–#56, e.g. 50423516398) ran "repo-scan" and "checker-checks" and skipped "checks" and "web-checks" (Entry 28).
   This replaces the manifest-only rule (PR #38). Decision update (2026-12-17): per-folder detection moved before v1.0.0;
   still one workflow with explicit jobs, because it is easiest to read and explain. A reusable workflow stays a later option.
-- `manifest-checks` and `repo-scan` run on every push: `ship` and `ship-web` need both, and a skipped need would skip them too.
+- `manifest-checks` and `repo-scan` run on every push: `ship`, `ship-web` and `ship-checker` need both, and a skipped need
+  would skip them too.
 - The whole-repo Trivy scan used to be a step inside the api job. Per-folder filtering would have skipped it for web,
   checker and docs changes, so it became its own always-running job (found in review of PR #49).
 - GitHub reports a job skipped by its `if:` as "Success", even when it is a required check
   ([GitHub docs](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions)).
   That is why `changes` runs everything when unsure, and why a typo in an output name (always "skipped") must be caught
   by reading the "Detect which parts changed" log on the first run.
-- The same Trivy image pin appears five times in `ci.yml`; an upgrade must change all five.
+- The same Trivy image pin appears seven times in `ci.yml` (once in `repo-scan`, twice in each image job); an upgrade
+  must change all seven.
 - Fixable vulnerabilities, decided 2026-12-09 (Entry 22), in four layers:
   1. Each build runs `apt-get upgrade`, so every Debian fix published so far is in the image (**Built**, replacing the
      hand-written package pins of Entries 11 and 19). Trade-off: builds are not byte-for-byte reproducible; deploys use the scanned digest.
@@ -279,12 +281,18 @@ Its quality gate must pass before merge.
      for accepted risks (Planned).
 - An image only gets new fixes when it is rebuilt. Until the weekly re-scan exists, a fix published after the last
   build is not noticed until the next code change.
-- Trivy `fs` reads `api/requirements.txt` (runtime packages) but not `api/requirements-dev.txt`
-  (pytest, Ruff, bandit). Dev tools never go into the image.
+- Trivy `fs` reads the runtime lock files (`api/requirements.txt`, `web/requirements.txt`) but not the
+  `requirements-dev.txt` files (pytest, Ruff, bandit). Dev tools never go into an image; the expiry-checker image has
+  no Python packages at all (standard library only).
 - Trivy `fs` scans files as they are now, not old commits. Git history secret scanning (gitleaks) is not in place.
 - Kubernetes YAML is checked against the API schemas (kubeconform: wrong fields, wrong types). Misconfiguration scanning
   (risky settings in a Dockerfile or a valid manifest, for example a container running as root) and YAML linting are not on yet.
-- The image is scanned only when code is pushed. A weekly scheduled re-scan (to notice new fixes) is planned.
+- The checker's smoke test proves the image starts (time zone data, every module copied), not that it can reach the api
+  or a mail server. That was proven in the cluster with a Job created from the CronJob (Entries 30 and 31).
+- `manifest-checks` downloads its schemas from GitHub on every run, so a download failure can fail it even when every
+  manifest is valid (seen once, 2026-12-28: `Invalid: 0, Errors: 2`, passed on re-run). Follow-up: keep or cache the schemas.
+- SonarCloud is a required check that runs outside `ci.yml`. If it misses a PR event, the check waits forever and the
+  merge stays blocked (seen on PR #57); a new real commit re-triggers it. The required check is never bypassed.
 - The image gate ignores HIGH/CRITICAL vulnerabilities with no fix yet; they still ship and are listed in the full report.
 
 **Triggers:** every push to any branch, and every pull request. Once a PR is open,
